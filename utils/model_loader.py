@@ -3,6 +3,7 @@ import io
 import pickle
 from pathlib import Path
 from time import perf_counter
+from typing import NamedTuple
 from importlib import import_module
 
 import torch
@@ -100,8 +101,17 @@ def load(name, session):
     return session.active_model
 
 
+class GeneratedBatch(NamedTuple):
+    key: tuple
+    images: torch.Tensor
+    seconds: float
+    latents: torch.Tensor | None
+    checkpoint: tuple
+
+
 @torch.inference_mode()
-def generate(name, model, label, count, seed, progress=None):
+def generate(name, model, label, count, seed, progress=None, *, session=None):
+    """Only Generate and Assistant pass a session. Compare leaves the latest batch intact."""
     group = "gan" if name in GAN else name.lower()
     sample = import_module(f"generation.{group}_generation").sample
     device = next(model.parameters()).device
@@ -110,8 +120,20 @@ def generate(name, model, label, count, seed, progress=None):
     if device.type == "cuda":
         torch.cuda.synchronize()
     start = perf_counter()
-    images = sample(model, labels, rng, progress).cpu()
+    latents = None
+    if session is not None and name in ("cGAN", "ACGAN"):
+        images, latents = sample(model, labels, rng, progress, return_latents=True)
+        latents = latents.cpu()
+    else:
+        images = sample(model, labels, rng, progress)
+    images = images.cpu()
     elapsed = perf_counter() - start
     if images.shape != (count, 1, 64, 64) or not torch.isfinite(images).all():
         raise ValueError("Unexpected output shape or non-finite image values.")
-    return images.clamp(0, 1), elapsed
+    images = images.clamp(0, 1)
+    if session is not None:
+        key = (name, label, count, seed, session.device)
+        checkpoint = session.get("active_key", ())[:2]
+        session.batch = GeneratedBatch(key, images, elapsed, latents, checkpoint)
+        session.pop("explanation", None)
+    return images, elapsed

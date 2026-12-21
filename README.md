@@ -40,12 +40,14 @@ Try these messages in order.
 1. **Compare cGAN and ACGAN** shows how their training differs and displays the recorded scores.
 2. **Generate 2 COVID images using the lowest FID** looks up the results, selects the lowest-FID conditional model and runs the existing sampler. The reply shows the tool sequence, seed, elapsed time and image downloads.
 3. **Generate 2 Normal images with CVAE** creates a new batch.
-4. **Run XAI on sample 2** uses the second image from that batch. CVAE shows its reconstruction and occlusion map. cGAN and ACGAN always create a fresh interpolation instead.
+4. **Run XAI on sample 2** uses the second image from that batch. CVAE shows its reconstruction and occlusion map. For cGAN and ACGAN, each selected original appears beside its change map.
 5. **What is its FID?** looks up the model from the previous answer.
 
 In Offline mode, the default recommendation criterion is lowest FID. Ask for highest diversity or lowest KID mean to change the criterion. The six conditional models share an evaluation set. Diffusion's Normal-only evaluation used a different reference set with training overlap. The CSV contains recorded results and does not evaluate new weights.
 
-The assistant and Generate share the latest batch in this session. Use Explainability for image uploads, other target pixels or diffusion timesteps. Clear chat removes the conversation, while the latest batch remains available. Keep patient data out of chat.
+For example, ask **Generate 4 COVID images with ACGAN** and then **Perform XAI on them**. To inspect just one image, ask **Run XAI on sample 3**. The app saves each cGAN and ACGAN noise vector locally with its original image. It keeps the class fixed, moves the vector 25%, 50%, 75% and 100% toward zero, and averages the absolute pixel differences from that original. Orange highlights the largest changes within each image. This shows generator sensitivity and has no diagnostic meaning.
+
+The assistant and Generate share the latest batch in this session. A new batch replaces the previous one. Batches created before this update need to be generated again to capture their noise vectors. Use Explainability for image uploads, other target pixels or diffusion timesteps. Clear chat removes the conversation, while the latest batch remains available. Keep patient data out of chat.
 
 #### Load API keys from a local .env file
 
@@ -164,7 +166,7 @@ Defaults match the Phase 2 notebook. Grayscale 64 × 64, class order COVID, Lung
 
 1. Open Overview to see previously generated grids and model descriptions.
 2. Choose Generate, select an available model, then save individual PNGs or a ZIP. The exported samples keep the original 64 × 64 resolution.
-3. In Explainability, cGAN and ACGAN generate their own interpolation sequences. For the other five models, choose a sample from the latest Generate batch in this session or upload a de-identified chest X-ray (PNG or JPEG). An upload takes precedence until you remove it. Review the preview and select the matching class when applicable. The app converts images to 64 × 64 grayscale and does not verify their content.
+3. In Explainability, select the same cGAN or ACGAN model to inspect the latest batch. Choose **New interpolation** for a separate demonstration between two random vectors. The demonstration is also available without a saved batch. For the other five models, choose a sample from the latest Generate batch in this session or upload a de-identified chest X-ray (PNG or JPEG). An upload takes precedence until you remove it. Review the preview and select the matching class when applicable. The app converts images to 64 × 64 grayscale and does not verify their content.
 4. Open Compare to explore recorded scores. Add two or more models to compare fresh images with the same seed and view single-sample times. Different architectures use randomness differently. Diffusion can take much longer than GANs.
 
 The gallery contains three archived sample grids. The scores in `data/metrics.csv` come from the Phase 2 notebook and stay fixed when you switch checkpoints. Binary outputs from FVSBN and CNADE can affect comparisons with grayscale images.

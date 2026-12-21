@@ -16,6 +16,36 @@ GUIDE = {
 }
 
 
+BATCH_GUIDE = (
+    "Each original is paired with its own change map. We hold the class fixed and move "
+    "that image’s noise vector toward zero in four equal steps. Orange shows where "
+    "pixel values changed most on average. Each map has its own scale. "
+    "This describes generator sensitivity, not disease location."
+)
+
+
+def explain_gan_batch(name, session, sample=None):
+    """Pair saved original pixels with changes measured from the exact generation inputs."""
+    batch = session.get("batch")
+    if batch is None or batch[0][0] != name or getattr(batch, "latents", None) is None:
+        raise ValueError(f"Generate a new batch with {name} first so its original noise vectors are available.")
+    _, label, count, _, _ = batch.key
+    if sample is not None and not 1 <= sample <= count:
+        raise ValueError(f"Choose a sample from 1 to {count}.")
+    model = load(name, session)
+    if session.get("active_key", ())[:2] != batch.checkpoint:
+        raise ValueError(f"The {name} checkpoint changed. Generate a new batch before running XAI.")
+    selected = slice(None) if sample is None else slice(sample - 1, sample)
+    originals = batch.images[selected]
+    module = import_module(f"xai.{name.lower()}_xai")
+    changes = module.interpolation_change(model, label, batch.latents[selected], originals)
+    pictures, captions = [], []
+    for i, (image, change) in enumerate(zip(originals, changes), start=sample or 1):
+        pictures.extend([gray(image), overlay(image, change)])
+        captions.extend([f"Sample {i} · Original", f"Sample {i} · Change map"])
+    return pictures, captions
+
+
 def explain(name, model, x, label, seed, target, step):
     module = import_module(f"xai.{name.lower()}_xai")
     if name in ("cGAN", "ACGAN"):
@@ -46,12 +76,23 @@ def show():
     st.title("Explainability")
     name, label, seed, ready = controls("xai")
     st.subheader(METHODS[name])
-    st.write(GUIDE[name])
     s = st.session_state
     x, target, step = None, 0, 0
+    use_batch = False
     if name in ("cGAN", "ACGAN"):
-        st.caption("This method generates its own images from the class and seed. No input image is needed.")
+        if "batch" in s and s.batch[0][0] == name:
+            use_batch = st.radio("Source", ["Latest batch", "New interpolation"], horizontal=True) == "Latest batch"
+        if use_batch:
+            _, label, count, seed, _ = s.batch[0]
+            st.caption(f"Using saved {name} inputs · {CLASSES[label]} · Seed {seed}. The controls above apply to new interpolations.")
+            st.write(BATCH_GUIDE)
+            sample = st.selectbox("Generated images", [None, *range(1, count + 1)],
+                                  format_func=lambda i: "All samples" if i is None else f"Sample {i}")
+        else:
+            st.write(GUIDE[name])
+            st.caption("This is a new interpolation between two random vectors.")
     else:
+        st.write(GUIDE[name])
         st.subheader("Input image")
         st.caption("Use a de-identified chest X-ray. The app converts uploads to 64 × 64 grayscale and cannot verify what the image shows.")
         upload = st.file_uploader("Upload a chest X-ray (PNG or JPEG)", type=["png", "jpg", "jpeg"])
@@ -66,7 +107,7 @@ def show():
             if name != "Diffusion":
                 st.caption("Choose the class that matches the image. The app does not predict the class.")
         elif "batch" in s:
-            (source, source_label, _, source_seed, _), batch, _ = s.batch
+            (source, source_label, _, source_seed, _), batch, _ = s.batch[:3]
             source_class = CLASSES[source_label].replace("_", " ")
             st.write(f"Latest batch from Generate · {source} · {source_class} · Seed {source_seed}")
             sample = st.selectbox("Generated image", range(1, len(batch)+1), format_func=lambda i: f"Sample {i}", key=f"sample_{source}_{source_label}_{source_seed}_{len(batch)}")
@@ -92,9 +133,14 @@ def show():
     if name == "Diffusion" and ready:
         step = st.slider("Noise timestep", 0, load(name, s).steps - 1, min(250, s.active_model.steps-1))
     key = (name, label, seed, target, step, x.numpy().tobytes() if x is not None else None, s.device)
+    if use_batch:
+        key = ("batch", s.batch[0], sample, s.device)
     if st.button("Run explanation", type="primary", disabled=not ready):
         with st.spinner("Computing explanation…"):
-            s.explanation = key, explain(name, load(name, s), x, label, seed, target, step)
+            if use_batch:
+                s.explanation = key, explain_gan_batch(name, s, sample)
+            else:
+                s.explanation = key, explain(name, load(name, s), x, label, seed, target, step)
     if ready and "explanation" in s and s.explanation[0] == key:
         gallery(*s.explanation[1], "explain_"+name)
         st.caption("Overlay intensity is scaled separately for each map. These visualizations describe model behavior only.")

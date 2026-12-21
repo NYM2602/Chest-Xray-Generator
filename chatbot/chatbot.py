@@ -49,7 +49,7 @@ def experiment(text):
     method = any(phrase in text for phrase in XAI_METHODS)
     xai = method or re.search(r"\b(xai|explanation|heatmap|interpolation|attribution|occlusion)\b", text)
     modifiers = "|".join(["this", "the", "my", "that", "generated", *ORDINALS])
-    explain_image = re.search(r"\bexplain (?:(?:" + modifiers + r") )*(?:sample|image)\b", text)
+    explain_image = re.search(r"\bexplain (?:(?:" + modifiers + r") )*(?:samples?|images?|them)\b", text)
     run_method = re.search(r"\b(run|apply|show|compute|visualize|perform|generate|create)\b|^(?:please )?do\b", text)
     if explain_image or re.search(r"\brun_xai\b|^xai (?:on|for)\b", text) or (xai and run_method):
         return "run_xai"
@@ -102,7 +102,7 @@ def experiment_args(action, text, local, params, batch):
         raise planner.ToolError("Model differs from request")
     label = local["label"] or params.get("label")
     if action == "run_xai" and batch:
-        if not requested and "interpolation" not in text:
+        if not requested and ("interpolation" not in text or batch["model"] in ("cGAN", "ACGAN")):
             selected = [batch["model"]]
         label = local["label"] or batch["label"]
     return {**local, **params, "models": selected, "label": label}
@@ -259,8 +259,11 @@ def respond(message, history, context=None):
         body = f"{reason}\n\nGenerated {count} synthetic image(s) with **{name}** · {label} · Seed {seed} · {elapsed:.3f} s."
     elif action == "run_xai":
         result["tools"].append(action)
-        sample = sample_number(text, args.get("sample", 1))
-        if sample < 1:
+        gan = name in ("cGAN", "ACGAN")
+        plural = re.search(r"\b(them|these|those|all|both|each|batch|images|samples|x-rays)\b", text)
+        default_sample = None if gan and plural else args.get("sample", None if gan else 1)
+        sample = sample_number(text, default_sample)
+        if sample is not None and sample < 1:
             return answer("Sample numbers start at 1.")
         if "interpolation" in text and name not in ("cGAN", "ACGAN"):
             return answer("Choose cGAN or ACGAN for latent interpolation.")
@@ -274,7 +277,7 @@ def respond(message, history, context=None):
             pictures, captions, detail = tools.run_xai(name, label, seed, session, sample)
         except (FileNotFoundError, ValueError) as exc:
             return answer(str(exc))
-        body = detail + "\n\n" + tools.explain_model(name)
+        body = detail if gan else detail + "\n\n" + tools.explain_model(name)
     else:
         return answer(HELP)
     result.update(pictures=pictures, captions=captions)

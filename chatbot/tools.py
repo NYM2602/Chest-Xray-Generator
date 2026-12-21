@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 from utils.model_loader import ROOT, CLASSES, generate, load
 from utils.visualization import METHODS, gray
-from views.explainability import GUIDE, explain
+from views.explainability import BATCH_GUIDE, GUIDE, explain, explain_gan_batch
 
 MODELS = json.loads(Path(__file__).with_name("knowledge_base.json").read_text(encoding="utf-8"))
 METRICS = {
@@ -27,6 +27,7 @@ def project_facts():
         "classes": CLASSES,
         "models": MODELS,
         "xai": METHODS,
+        "cGAN_and_ACGAN_batch_xai": BATCH_GUIDE,
         "metric_definitions": METRICS,
         "evaluation": {"Diffusion": "202 Normal images from its training pool",
                        "other models": "808 class-balanced images"},
@@ -54,32 +55,37 @@ def recommend_model(scores, metric, direction="best"):
 
 
 def explain_model(name):
-    return f"**{name}** — {MODELS[name]}\n\n**{METHODS[name]}** — {GUIDE[name]}"
+    guide = BATCH_GUIDE if name in ("cGAN", "ACGAN") else GUIDE[name]
+    return f"**{name}** — {MODELS[name]}\n\n**{METHODS[name]}** — {guide}"
 
 
 def generate_image(name, label, count, seed, session):
     if name == "Diffusion" and label != "Normal":
         raise ValueError("Diffusion only supports Normal. Choose a conditional model for that label.")
     index = CLASSES.index(label)
-    images, seconds = generate(name, load(name, session), index, count, seed)
-    session.batch = (name, index, count, seed, session.device), images, seconds
+    images, seconds = generate(name, load(name, session), index, count, seed, session=session)
     return [gray(x) for x in images], [f"{name} · {label} · Sample {i+1}" for i in range(count)], seconds
 
 
 def run_xai(name, label, seed, session, sample):
-    image = None
-    if name not in ("cGAN", "ACGAN"):
-        if "batch" not in session:
-            raise ValueError("Generate a batch first, or use the Explainability page to upload a chest X-ray.")
-        (source, index, count, _, _), images, _ = session.batch
-        if not 1 <= sample <= count:
-            raise ValueError(f"Choose a sample from 1 to {count}.")
-        if CLASSES[index] != label or (name == "Diffusion" and label != "Normal"):
-            raise ValueError("The chosen label differs from the batch or training subset. Use Explainability to review the input.")
-        image = images[sample - 1]
-        detail = f"Input from {source} · {label} · Sample {sample}."
-    else:
-        detail = f"New interpolation for {label} with seed {seed}. No uploaded image is used."
+    if name in ("cGAN", "ACGAN"):
+        if "batch" in session and session.batch[0][0] == name and CLASSES[session.batch[0][1]] != label:
+            raise ValueError(f"The saved {name} batch has a different class. Generate a {label} batch first.")
+        pictures, captions = explain_gan_batch(name, session, sample)
+        _, _, count, original_seed, _ = session.batch[0]
+        which = f"All {count} samples" if sample is None and count > 1 else f"Sample {sample or 1}"
+        detail = f"**{name} · Latent interpolation** · {label} · {which} · Seed {original_seed}\n\n{BATCH_GUIDE}"
+        return pictures, captions, detail
+
+    if "batch" not in session:
+        raise ValueError("Generate a batch first, or use the Explainability page to upload a chest X-ray.")
+    (source, index, count, _, _), images, _ = session.batch[:3]
+    if not 1 <= sample <= count:
+        raise ValueError(f"Choose a sample from 1 to {count}.")
+    if CLASSES[index] != label or (name == "Diffusion" and label != "Normal"):
+        raise ValueError("The chosen label differs from the batch or training subset. Use Explainability to review the input.")
+    image = images[sample - 1]
+    detail = f"Input from {source} · {label} · Sample {sample}."
     model = load(name, session)
     step = min(250, getattr(model, "steps", 1000) - 1)
     if name in ("FVSBN", "CNADE"):

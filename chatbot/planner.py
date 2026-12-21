@@ -9,7 +9,7 @@ from .prompts import SYSTEM
 
 ACTIONS = {
     "generate_image": "Generate a batch of synthetic images with one model.",
-    "run_xai": "Compute a local explanation or interpolation."
+    "run_xai": "Explain generated images from the latest local batch. cGAN and ACGAN use its saved noise vectors."
 }
 
 
@@ -115,7 +115,7 @@ def choose(message, history, facts, context, provider=DEFAULT_PROVIDER):
         "label": {"type": "string", "enum": classes},
         "seed": {"type": "integer"},
         "count": {"type": "integer"},
-        "sample": {"type": "integer", "description": "1-based image number in the latest batch, default 1."}
+        "sample": {"type": "integer", "description": "1-based image number. Omission selects the full cGAN or ACGAN batch, or sample 1 for other models."}
     }
     messages = [{"role": "system", "content": SYSTEM + "\n" + json.dumps({"project": facts, "selection": context})}]
     # Only reuse turns already shared with this provider. Untagged old sessions stay local.

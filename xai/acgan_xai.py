@@ -1,1 +1,1 @@
-from .cgan_xai import interpolate
+from .cgan_xai import interpolate, interpolation_change
