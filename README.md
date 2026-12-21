@@ -47,16 +47,48 @@ The default recommendation criterion is lowest FID. Ask for highest diversity or
 
 The assistant and Generate share the latest batch in this session. Use Explainability for image uploads, other target pixels or diffusion timesteps. Clear chat removes the conversation, while the latest batch remains available. Keep patient data out of chat.
 
-#### Optional OpenAI tool selection
+#### Choose an assistant mode
 
-Set the environment variable `OPENAI_API_KEY` before launching Streamlit. Optionally set `OPENAI_MODEL` to a Chat Completions model that supports function calling (default `gpt-4.1-mini`). In PowerShell, the following prompts for the key without adding it to command history.
+Open **Assistant → Assistant mode**. **Offline** is the default and needs no key. **Gemini** and **OpenAI** can select tools using natural language. The same local code validates requests, reads scores from the CSV, runs the models and builds replies. No additional Python packages are required.
+
+After installing the dependencies in [Run with Python 3.12](#run-with-python-312), stop any running server with Ctrl+C. Run your preferred block from the project folder in PowerShell. Select that provider in the app after it starts.
+
+**Offline**
 
 ```powershell
-$env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "API key" -AsSecureString)).Password
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Enable **Use OpenAI for tool selection** under **Experiment defaults and online mode**. For requests routed online, the app sends the question, up to six recent text messages, selection settings and tool definitions. Images, weights and CSV files stay local. Online calls may incur charges. Keep the key out of Git. If the request fails, the app uses local routing and labels the fallback. The app builds answers from local project data in both modes.
+**Gemini** · [Get a Gemini API key](https://aistudio.google.com/apikey)
+
+```powershell
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "Gemini API key" -AsSecureString)).Password
+$env:GEMINI_MODEL = "gemini-3.6-flash"
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+**OpenAI** · [Get an OpenAI API key](https://platform.openai.com/api-keys)
+
+```powershell
+$env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "OpenAI API key" -AsSecureString)).Password
+$env:OPENAI_MODEL = "gpt-4.1-mini"
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+To switch between both providers without restarting, set both keys in the same shell before launching once. The model lines are optional and show the defaults. Use a model with function calling enabled for your account. PowerShell keeps these settings for the current session.
+
+**macOS or Linux (Bash)**
+
+```bash
+# Skip either prompt if you do not need that provider. Skip both for Offline.
+read -rsp "Gemini API key: " GEMINI_API_KEY && echo
+export GEMINI_API_KEY GEMINI_MODEL=gemini-3.6-flash
+read -rsp "OpenAI API key: " OPENAI_API_KEY && echo
+export OPENAI_API_KEY OPENAI_MODEL=gpt-4.1-mini
+.venv/bin/python -m streamlit run app.py
+```
+
+**Privacy and fallback.** API calls may incur charges. Keep keys out of Git. The selected provider can receive your question, up to six recent text messages, selection settings and tool definitions. This can include text from a previous mode. Clear chat before switching if you want to exclude that history. Images, weights and CSV files stay local. Some common questions are answered locally in every mode. If a key is missing or a call fails, the app shows a notice and uses local rules. It never automatically switches to another paid provider.
 
 Run the assistant tests from the project root in the project environment with `python -m unittest discover -s tests -p test_assistant.py`. The tests simulate API responses and do not require a paid account.
 

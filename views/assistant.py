@@ -1,5 +1,6 @@
 import os
 import streamlit as st
+from chatbot import planner
 from chatbot.chatbot import get_response
 from utils.model_loader import CLASSES, FILES
 from utils.visualization import gallery
@@ -12,14 +13,22 @@ def show():
     if "conversation" not in s:
         s.conversation = []
     latest = s.batch[0] if "batch" in s else ("ACGAN", 2, 1, 42, s.device)
-    with st.expander("Experiment defaults and online mode", expanded=not s.conversation):
+    provider = st.selectbox("Assistant mode", ["Offline", "Gemini", "OpenAI"], key="chat_provider")
+    if provider == "Offline":
+        st.caption("Local tool selection. No API key needed.")
+    else:
+        key_name = provider.upper() + "_API_KEY"
+        if not os.getenv(key_name, "").strip():
+            st.warning(f"{key_name} is missing. Using Offline until you set the key and restart Streamlit.")
+            provider = "Offline"
+        else:
+            st.caption(f"{planner.model_id(provider)} · {provider} may receive your question, six recent text messages and settings. Images and weights stay local. API charges may apply. Keep personal data out of chat.")
+    with st.expander("Experiment defaults", expanded=not s.conversation):
         a, b, c = st.columns(3)
         model = a.selectbox("Default model", list(FILES), index=list(FILES).index(latest[0]), key="chat_model")
         label = b.selectbox("Default class", CLASSES, index=latest[1], key="chat_class")
         seed = c.number_input("Default seed", 0, 2147483647, latest[3], key="chat_seed")
         st.caption("Name a model or class in your message to override these defaults. XAI uses the latest batch unless you specify another model.")
-        online = st.toggle("Use OpenAI for tool selection", disabled=not os.getenv("OPENAI_API_KEY"), key="chat_online")
-        st.caption("Optional. Sends your question, six recent text messages and selection settings to OpenAI. Images and weights stay local. API charges may apply. Keep personal information out of chat." if os.getenv("OPENAI_API_KEY") else "Local mode works offline. To enable optional online routing, set OPENAI_API_KEY before launch.")
     if "batch" in s:
         st.caption(f"Latest batch · {latest[0]} · {CLASSES[latest[1]]} · {latest[2]} sample(s) · Seed {latest[3]}")
     example = None
@@ -35,7 +44,7 @@ def show():
     question = st.chat_input("Ask about a model or request an experiment", max_chars=1000)
     if question or example:
         message = question or example
-        ctx = dict(session=s, structured=True, online=online, model=model, label=label, seed=seed)
+        ctx = dict(session=s, structured=True, provider=provider, model=model, label=label, seed=seed)
         with st.spinner("Working on your request…"):
             reply = get_response(message, s.conversation, ctx)
         s.conversation.extend([dict(role="user", content=message), dict(role="assistant", **reply)])

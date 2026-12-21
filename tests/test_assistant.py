@@ -54,6 +54,41 @@ class AssistantTests(unittest.TestCase):
         request.side_effect = TimeoutError()
         self.assertIn("fallback", self.ask("Compare CVAE and CNADE", online=True)["mode"])
 
+    @patch("chatbot.planner.urlopen")
+    def test_offline_never_calls_api(self, request):
+        result = self.ask("Compare CVAE and CNADE", provider="Offline")
+        request.assert_not_called()
+        self.assertEqual(result["mode"], "Local")
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "mock-key", "GEMINI_MODEL": "test-flash"})
+    @patch("chatbot.planner.urlopen")
+    def test_gemini_router(self, request):
+        call = {"name": "get_model_metrics", "args": {"models": ["CVAE"]}}
+        parts = [{"text": "Planning"}, {"functionCall": call}]
+        reply = {"candidates": [{"content": {"parts": parts}}]}
+        request.return_value = io.BytesIO(json.dumps(reply).encode())
+        history = [{"role": "assistant", "content": "CVAE", "pictures": [object()]}]
+        result = self.ask("Show me its scores", history, provider="Gemini")
+        self.assertEqual(result["mode"], "Gemini tool selection")
+        self.assertEqual(result["table"].Model.tolist(), ["CVAE"])
+        sent = request.call_args.args[0]
+        self.assertTrue(sent.full_url.endswith("/test-flash:generateContent"))
+        self.assertEqual(sent.get_header("X-goog-api-key"), "mock-key")
+        self.assertNotIn("Authorization", sent.headers)
+        payload = json.loads(sent.data)
+        self.assertEqual(payload["contents"][0]["role"], "model")
+        self.assertNotIn("pictures", str(payload))
+        request.side_effect = TimeoutError()
+        self.assertIn("fallback", self.ask("Compare CVAE and CNADE", provider="Gemini")["mode"])
+
+    @patch("chatbot.tools.generate_image")
+    @patch("chatbot.planner.choose", return_value=("generate_image", {"models": ["CVAE"]}))
+    def test_rejected_action_is_discarded(self, choose, generate):
+        result = self.ask("Compare CVAE and CNADE", provider="Gemini", session={})
+        self.assertIn("fallback", result["mode"])
+        self.assertEqual(result["tools"], ["get_model_metrics", "compare_models"])
+        generate.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

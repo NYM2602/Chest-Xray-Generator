@@ -76,15 +76,17 @@ def respond(message, history, context=None):
     focus = previous[:1] or ([ctx["model"]] if ctx.get("model") in MODELS else [])
     action, args = local_plan(text)
     local_action = action
-    if ctx.get("online"):
+    provider = ctx.get("provider", "OpenAI" if ctx.get("online") else "Offline")
+    if provider in planner.DEFAULTS:
         selection = {"model": focus, "label": ctx.get("label"), "seed": ctx.get("seed")}
         try:
-            action, args = planner.choose(message, history, list(MODELS), CLASSES, list(METRICS), selection)
+            action, args = planner.choose(message, history, list(MODELS), CLASSES, list(METRICS), selection, provider)
             if action in ("generate_image", "run_xai") and action != local_action:
                 raise ValueError("No explicit request to run this operation")
-            result["mode"] = "OpenAI tool selection"
+            result["mode"] = f"{provider} tool selection"
         except Exception:
-            result["mode"] = "Local fallback · Online tool selection unavailable"
+            action, args = local_plan(text)
+            result["mode"] = f"Local fallback · {provider} tool selection unavailable"
     names = mentions(text) or args.get("models", [])
     if action == "compare_models" and len(names) < 2:
         names = list(dict.fromkeys(names + previous))
