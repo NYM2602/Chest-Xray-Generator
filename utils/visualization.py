@@ -49,17 +49,17 @@ def overlay(image, heat, signed=False, target=None):
     return pic
 
 
-def gallery(pictures, captions, prefix):
+def gallery(pictures, captions, prefix, columns=4):
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as bundle:
         for i, (pic, caption) in enumerate(zip(pictures, captions)):
-            if i % 4 == 0:
-                cols = st.columns(min(4, len(pictures)))
+            if i % columns == 0:
+                cols = st.columns(min(columns, len(pictures)))
             raw = io.BytesIO()
             pic.save(raw, format="PNG")
             filename = f"{prefix}_{i+1}.png"
             bundle.writestr(filename, raw.getvalue())
-            with cols[i % 4]:
+            with cols[i % columns]:
                 st.image(pic.resize((320, 320)), caption=caption, width="stretch")
                 st.download_button("Save PNG", raw.getvalue(), filename, "image/png", key=filename)
     if len(pictures) > 1:

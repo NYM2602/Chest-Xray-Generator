@@ -7,6 +7,8 @@ from urllib.error import HTTPError
 from unittest.mock import patch
 from types import SimpleNamespace
 
+import torch
+
 from chatbot.chatbot import get_response
 from chatbot import tools
 
@@ -44,6 +46,8 @@ class AssistantTests(unittest.TestCase):
     @patch("chatbot.tools.run_xai")
     def test_non_actions_leave_batch_alone(self, xai, generate):
         for message in ["Explain the CVAE", "How do I run XAI?", "Do not run XAI",
+                        "Does FVSBN use XAI?", "Do you use XAI?", "How can I use XAI?",
+                        "Explain how to use XAI", "Don’t use XAI", "Which models use XAI?",
                         "Show sample 2", "Don't generate images", "What does a sample mean?"]:
             self.ask(message, model="CVAE", session={}, provider="Offline")
         xai.assert_not_called()
@@ -65,6 +69,45 @@ class AssistantTests(unittest.TestCase):
         self.assertIn("specify", reply["content"])
         xai.assert_not_called()
         generate.assert_not_called()
+
+    @patch.dict("os.environ", OPENAI_API_KEY="mock", GEMINI_API_KEY="mock")
+    @patch("chatbot.planner.post")
+    @patch("chatbot.tools.load")
+    def test_use_xai_on_fvsbn(self, load, post):
+        class Session(dict):
+            pass
+
+        # Different active pixels give different contributions for the same target.
+        images = torch.zeros(3, 1, 64, 64)
+        for i in range(3):
+            images[i, 0, i, i] = 1
+        session = Session()
+        session.batch = (("FVSBN", 0, 3, 17, "cpu"), images, 0.1)
+        session["batch"] = session.batch
+        weights = {2080: torch.linspace(-1, 1, 4096)}
+        load.return_value = SimpleNamespace(weight=weights, image_size=64, threshold=0.5)
+        args = dict(models=["FVSBN"], label="Normal", sample=1)
+        function = dict(name="run_xai", arguments=json.dumps(args))
+        call = dict(name="run_xai", args=args)
+        for mode in ("Offline", "OpenAI", "Gemini"):
+            with self.subTest(mode=mode):
+                if mode == "OpenAI":
+                    post.return_value = dict(choices=[dict(message=dict(tool_calls=[dict(function=function)]))])
+                elif mode == "Gemini":
+                    post.return_value = dict(candidates=[dict(content=dict(parts=[dict(functionCall=call)]))])
+                ctx = dict(provider=mode, session=session, model="ACGAN", label="Normal")
+                first = self.ask("Now use xai", **ctx)
+                self.assertEqual(first["mode"], "Local" if mode == "Offline" else mode)
+                self.assertEqual(first["tools"][-1], "run_xai")
+                self.assertEqual(first["captions"], ["Binary input", "Weights", "Contributions"])
+                batch = self.ask("Use XAI on them", **ctx)
+                self.assertEqual(batch["columns"], 3)
+                self.assertEqual(batch["pictures"][::3], [tools.gray(x) for x in images])
+                self.assertEqual(len(batch["pictures"]), 9)
+                self.assertNotEqual(batch["pictures"][2], batch["pictures"][5])
+                third = self.ask("Can you use XAI on sample 3?", **ctx)
+                self.assertEqual(third["pictures"], batch["pictures"][6:])
+                self.assertIn("1 to 3", self.ask("Use XAI on image 4", **ctx)["content"])
 
     @patch("chatbot.tools.run_xai", return_value=([], [], "Sample 2"))
     def test_method_and_ordinal(self, xai):

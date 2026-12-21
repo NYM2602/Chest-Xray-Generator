@@ -47,6 +47,8 @@ In Offline mode, the default recommendation criterion is lowest FID. Ask for hig
 
 For example, ask **Generate 4 COVID images with ACGAN** and then **Perform XAI on them**. To inspect just one image, ask **Run XAI on sample 3**. The app saves each cGAN and ACGAN noise vector locally with its original image. It keeps the class fixed, moves the vector 25%, 50%, 75% and 100% toward zero, and averages the absolute pixel differences from that original. Orange highlights the largest changes within each image. This shows generator sensitivity and has no diagnostic meaning.
 
+For FVSBN, try **Generate 3 Normal images with FVSBN** followed by **Use XAI on them**. Each row shows the binary image, the learned weights for the target pixel at (32, 32), and the contributions of the active pixels in that image. The weights stay the same across samples for a fixed target. Ask **Use XAI on sample 2** to see just the second image.
+
 The assistant and Generate share the latest batch in this session. A new batch replaces the previous one. Batches created before this update need to be generated again to capture their noise vectors. Use Explainability for image uploads, other target pixels or diffusion timesteps. Clear chat removes the conversation, while the latest batch remains available. Keep patient data out of chat.
 
 #### Load API keys from a local .env file

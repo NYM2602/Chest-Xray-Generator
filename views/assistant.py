@@ -64,6 +64,6 @@ def show():
             if "table" in item:
                 st.dataframe(item["table"], hide_index=True, width="stretch")
             if "pictures" in item:
-                gallery(item["pictures"], item["captions"], f"chat_{i}")
+                gallery(item["pictures"], item["captions"], f"chat_{i}", columns=item.get("columns", 4))
             steps = " → ".join(item.get("tools", []))
             st.caption(item.get("mode", "Local") + (" · " + steps if steps else ""))

@@ -42,7 +42,7 @@ XAI_METHODS = {
 
 def experiment(text):
     """Keep questions, negations and references to a sample from starting experiments."""
-    if re.match(r"^(?:how|why|what|when|where|which|can i|do i|does|is|could i)\b", text):
+    if re.match(r"^(?:how|why|what|when|where|which|can i|do (?:i|you|we|they|these|the)|does|is|could i)\b", text):
         return None
     if re.search(r"\b(?:not|never|don['’]t|dont|without|avoid|stop|cancel)\b", text):
         return None
@@ -51,7 +51,9 @@ def experiment(text):
     modifiers = "|".join(["this", "the", "my", "that", "generated", *ORDINALS])
     explain_image = re.search(r"\bexplain (?:(?:" + modifiers + r") )*(?:samples?|images?|them)\b", text)
     run_method = re.search(r"\b(run|apply|show|compute|visualize|perform|generate|create)\b|^(?:please )?do\b", text)
-    if explain_image or re.search(r"\brun_xai\b|^xai (?:on|for)\b", text) or (xai and run_method):
+    # "Use" is a command here, but also appears in questions like "Does FVSBN use XAI?"
+    use_method = re.match(r"^(?:(?:now|then|please|can you|could you|would you|i want you to)[,\s]+)*use\b", text)
+    if explain_image or re.search(r"\brun_xai\b|^xai (?:on|for)\b", text) or (xai and (run_method or use_method)):
         return "run_xai"
     if re.search(r"\b(generate|create|produce|draw)\b|\bmake\b.*\b(images?|x-rays?|samples?)\b|^sample\s+(?:from|with)\b", text):
         return "generate_image"
@@ -261,7 +263,10 @@ def respond(message, history, context=None):
         result["tools"].append(action)
         gan = name in ("cGAN", "ACGAN")
         plural = re.search(r"\b(them|these|those|all|both|each|batch|images|samples|x-rays)\b", text)
-        default_sample = None if gan and plural else args.get("sample", None if gan else 1)
+        default_sample = args.get("sample", None if gan else 1)
+        if plural and (gan or name == "FVSBN"):
+            # A planner can supply sample 1 even when the user asked for the whole batch.
+            default_sample = None
         sample = sample_number(text, default_sample)
         if sample is not None and sample < 1:
             return answer("Sample numbers start at 1.")
@@ -277,6 +282,8 @@ def respond(message, history, context=None):
             pictures, captions, detail = tools.run_xai(name, label, seed, session, sample)
         except (FileNotFoundError, ValueError) as exc:
             return answer(str(exc))
+        if name == "FVSBN":
+            result["columns"] = 3
         body = detail if gan else detail + "\n\n" + tools.explain_model(name)
     else:
         return answer(HELP)

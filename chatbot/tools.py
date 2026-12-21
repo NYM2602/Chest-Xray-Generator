@@ -80,17 +80,22 @@ def run_xai(name, label, seed, session, sample):
     if "batch" not in session:
         raise ValueError("Generate a batch first, or use the Explainability page to upload a chest X-ray.")
     (source, index, count, _, _), images, _ = session.batch[:3]
-    if not 1 <= sample <= count:
+    if sample is not None and not 1 <= sample <= count:
         raise ValueError(f"Choose a sample from 1 to {count}.")
     if CLASSES[index] != label or (name == "Diffusion" and label != "Normal"):
         raise ValueError("The chosen label differs from the batch or training subset. Use Explainability to review the input.")
-    image = images[sample - 1]
-    detail = f"Input from {source} · {label} · Sample {sample}."
+    selected = range(1, count + 1) if sample is None else [sample]
+    which = f"All {count} samples" if len(selected) > 1 else f"Sample {selected[0]}"
+    detail = f"Input from {source} · {label} · {which}."
     model = load(name, session)
     step = min(250, getattr(model, "steps", 1000) - 1)
     if name in ("FVSBN", "CNADE"):
         detail += " Target pixel (32, 32)."
     if name == "Diffusion":
         detail += f" Noise step {step}."
-    pictures, captions = explain(name, model, image, CLASSES.index(label), seed, 2080, step)
+    pictures, captions = [], []
+    for i in selected:
+        panels, titles = explain(name, model, images[i - 1], index, seed, 2080, step)
+        pictures.extend(panels)
+        captions.extend([f"Sample {i} · {title}" for title in titles] if len(selected) > 1 else titles)
     return pictures, captions, detail
