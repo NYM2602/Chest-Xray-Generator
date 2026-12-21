@@ -19,6 +19,34 @@ class AssistantTests(unittest.TestCase):
         self.assertNotIn("Diffusion", result["table"].Model.tolist())
         self.assertEqual(self.ask("Highest diversity?")["models"], ["FVSBN"])
 
+    @patch("chatbot.planner.choose")
+    def test_opposite_questions_in_one_chat(self, choose):
+        for provider in ("Offline", "OpenAI", "Gemini"):
+            history = []
+            for word, model in [("best", "ACGAN"), ("worst", "FVSBN"), ("best", "ACGAN")]:
+                question = f"Which model performed {word}?"
+                reply = self.ask(question, history, provider=provider, model="CVAE")
+                self.assertEqual(reply["models"], [model])
+                self.assertEqual(reply["table"].Model.iloc[0], model)
+                self.assertIn("FID", reply["content"])
+                history.extend([dict(role="user", content=question), dict(role="assistant", **reply)])
+        choose.assert_not_called()
+
+    def test_metric_direction(self):
+        for prompt, model in [("Highest FID", "FVSBN"), ("Lowest FID", "ACGAN"),
+                              ("Worst KID mean", "CNADE"), ("Highest KID Std", "FVSBN"),
+                              ("Least diverse", "CVAE"), ("Best diversity", "FVSBN")]:
+            self.assertEqual(self.ask(prompt)["models"], [model])
+        reply = self.ask("Which has the highest diversity, CVAE or cGAN?")
+        self.assertEqual(reply["models"], ["cGAN"])
+        history = [dict(role="assistant", **reply)]
+        self.assertEqual(self.ask("And the lowest?", history)["models"], ["CVAE"])
+
+    @patch("chatbot.tools.generate_image", return_value=([], [], .1))
+    def test_generate_worst(self, generate):
+        self.ask("Generate 2 COVID images with the worst FID", session={})
+        generate.assert_called_once_with("FVSBN", "COVID", 2, 42, {})
+
     def test_compare_and_follow_up(self):
         result = self.ask("Compare CVAE and cGAN")
         self.assertEqual(result["table"].Model.tolist(), ["CVAE", "cGAN"])

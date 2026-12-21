@@ -24,12 +24,19 @@ def compare_models(names):
     return "\n\n".join(f"**{n}** — {MODELS[n]}" for n in names)
 
 
-def recommend_model(scores, metric):
+def recommend_model(scores, metric, direction="best"):
     candidates = scores[scores.Model != "Diffusion"].dropna(subset=[metric])
     if candidates.empty:
         raise ValueError("No comparable conditional model scores are available.")
-    best = candidates.sort_values(metric, ascending=metric != "Diversity").iloc[0]
-    return best.Model, f"**{best.Model}** has the {'highest' if metric == 'Diversity' else 'lowest'} {metric} among the selected conditional models ({best[metric]:.6f})."
+    if direction in ("best", "worst"):
+        highest = (metric == "Diversity") == (direction == "best")
+    else:
+        highest = direction == "highest"
+    ranked = candidates.sort_values(metric, ascending=not highest, ignore_index=True)
+    first = ranked.iloc[0]
+    extreme = "highest" if highest else "lowest"
+    reason = f"**{first.Model}** has the {extreme} {metric} ({first[metric]:.6f}) among the compared models."
+    return first.Model, reason, ranked
 
 
 def explain_model(name):

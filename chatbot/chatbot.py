@@ -18,6 +18,18 @@ def number(pattern, text, default):
     return int(match[1]) if match else default
 
 
+def ranking_direction(text):
+    for direction, pattern in [
+        ("highest", r"highest|max(?:imum)?|most diverse"),
+        ("lowest", r"lowest|min(?:imum)?|least diverse"),
+        ("worst", r"worst|poorest"),
+        ("best", r"best"),
+    ]:
+        if re.search(r"\b(?:" + pattern + r")\b", text):
+            return direction
+    return None
+
+
 def local_plan(text):
     names = mentions(text)
     label = next((c for c in CLASSES if c.lower().replace("_", " ") in text.replace("_", " ")), None)
@@ -30,11 +42,11 @@ def local_plan(text):
         return "run_xai", args
     if re.search(r"\b(generate|create|make|produce|draw|sample)\b", text) and not re.search(r"^(why|how|what|which|can i|does)\b", text):
         return "generate_image", args
-    if len(names) > 1 and re.search("best|highest|lowest|recommend", text):
+    if ranking_direction(text) or "recommend" in text:
         return "recommend_model", args
     if len(names) > 1 or re.search(r"\b(compare|difference|versus|vs)\b", text):
         return "compare_models", args
-    if re.search(r"best|lowest|highest|recommend|most diverse|which model|should i use", text):
+    if re.search(r"which model|should i use", text):
         return "recommend_model", args
     if metric or re.search(r"scores?|metrics?|results?|performance", text):
         return "get_model_metrics", args
@@ -55,9 +67,10 @@ def respond(message, history, context=None):
         return answer("I can explain model behavior and synthetic images. I cannot diagnose a person or interpret a clinical scan.")
     if not text or len(text) > 1000:
         return answer(HELP)
+    direction = ranking_direction(text)
     if ("fid" in text and "kid" in text and not mentions(text)) or (
             re.search(r"^(what (is|does)|define|explain|how is)\b", text) and not mentions(text)
-            and not re.search(r"best|lowest|highest|score|model|\b(its|their|this|that)\b", text)):
+            and not direction and not re.search(r"score|model|\b(its|their|this|that)\b", text)):
         defs = [f"**{k}** — {v}" for k, v in METRICS.items() if k.split()[0].lower() in text]
         if defs:
             return answer("\n\n".join(defs))
@@ -77,7 +90,14 @@ def respond(message, history, context=None):
     action, args = local_plan(text)
     local_action = action
     provider = ctx.get("provider", "OpenAI" if ctx.get("online") else "Offline")
-    if provider in planner.DEFAULTS:
+    # A previous winner or a planner guess must not narrow an explicit ranking.
+    if direction and action in ("recommend_model", "generate_image"):
+        if not args["metric"] and re.match(r"^(and|what about|how about|the |worst|best|highest|lowest)", text):
+            last = next((i for i in reversed(history) if i.get("role") == "assistant"), {})
+            if last.get("ranking_metric"):
+                args["metric"] = last["ranking_metric"]
+                args["models"] = args["models"] or last["candidates"]
+    elif provider in planner.DEFAULTS:
         selection = {"model": focus, "label": ctx.get("label"), "seed": ctx.get("seed")}
         try:
             action, args = planner.choose(message, history, list(MODELS), CLASSES, list(METRICS), selection, provider)
@@ -125,16 +145,19 @@ def respond(message, history, context=None):
 
     reason = ""
     rank = action == "recommend_model" or (action == "generate_image" and
-           (not names and (args.get("metric") or not focus) or re.search("best|lowest|highest|recommend", text)))
+           (not names and (args.get("metric") or not focus) or direction or "recommend" in text))
     if rank:
         result["tools"].extend(["get_model_metrics", "recommend_model"])
         scores = tools.get_model_metrics(names)
         if names == ["Diffusion"]:
             return answer(NOTE)
-        name, reason = tools.recommend_model(scores, metric)
+        name, reason, ranked = tools.recommend_model(scores, metric, direction or "best")
+        if not args.get("metric"):
+            reason += " I used FID as the default measure of image quality."
+        result.update(ranking_metric=metric, candidates=names)
         result["models"] = [name]
         if action == "recommend_model":
-            result["table"] = scores[scores.Model != "Diffusion"]
+            result["table"] = ranked
             return answer(reason + " " + METRICS[metric] + "\n\n" + NOTE)
     else:
         if len(names) > 1:
