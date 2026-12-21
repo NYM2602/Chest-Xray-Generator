@@ -1,6 +1,7 @@
 """Online answers from project data, with optional local experiments."""
 import json
 import os
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -43,7 +44,12 @@ def text_reply(content):
     return "answer", {"content": content.strip()}
 
 
-DEFAULTS = {"Gemini": "gemini-3.6-flash", "OpenAI": "gpt-4.1-mini"}
+DEFAULT_PROVIDER = "OpenAI"
+DEFAULTS = {"OpenAI": "gpt-4.1-mini", "Gemini": "gemini-3.6-flash"}
+
+
+def has_key(provider):
+    return bool(os.getenv(f"{provider.upper()}_API_KEY", "").strip())
 
 
 def model_id(provider):
@@ -52,8 +58,11 @@ def model_id(provider):
 
 def post(url, payload, headers):
     request = Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json", **headers})
-    with urlopen(request, timeout=20) as response:
-        return json.load(response)
+    try:
+        with urlopen(request, timeout=20) as response:
+            return json.load(response)
+    except HTTPException as exc:
+        raise ToolError("Incomplete API response") from exc
 
 
 def gemini_call(messages, props):
@@ -74,6 +83,8 @@ def gemini_call(messages, props):
     calls = [part["functionCall"] for part in parts if "functionCall" in part]
     if not calls:
         return text_reply("".join(p.get("text", "") for p in parts if not p.get("thought")))
+    if len(calls) != 1:
+        raise ToolError("Expected one experiment per message")
     call, = calls
     return call["name"], call.get("args", {})
 
@@ -89,12 +100,14 @@ def openai_call(messages, props):
     message = reply["choices"][0]["message"]
     if not message.get("tool_calls"):
         return text_reply(message.get("content"))
+    if len(message["tool_calls"]) != 1:
+        raise ToolError("Expected one experiment per message")
     call, = message["tool_calls"]
     function = call["function"]
     return function["name"], json.loads(function["arguments"])
 
 
-def choose(message, history, facts, context, provider="OpenAI"):
+def choose(message, history, facts, context, provider=DEFAULT_PROVIDER):
     models = list(facts["models"])
     classes = facts["classes"]
     props = {
@@ -105,8 +118,9 @@ def choose(message, history, facts, context, provider="OpenAI"):
         "sample": {"type": "integer", "description": "1-based image number in the latest batch, default 1."}
     }
     messages = [{"role": "system", "content": SYSTEM + "\n" + json.dumps({"project": facts, "selection": context})}]
+    # Only reuse turns already shared with this provider. Untagged old sessions stay local.
     for item in history[-6:]:
-        if item["role"] in ("user", "assistant"):
+        if item.get("provider") == provider and item["role"] in ("user", "assistant"):
             messages.append({"role": item["role"], "content": item["content"][:700]})
     messages.append({"role": "user", "content": message})
     router = {"OpenAI": openai_call, "Gemini": gemini_call}[provider]

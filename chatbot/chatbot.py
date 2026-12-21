@@ -30,18 +30,55 @@ def ranking_direction(text):
     return None
 
 
+ORDINALS = "first second third fourth fifth sixth seventh eighth".split()
+XAI_METHODS = {
+    "integrated gradients": "CNADE",
+    "pixel dependencies": "FVSBN",
+    "latent occlusion": "CVAE",
+    "denoising occlusion": "Diffusion",
+    "reconstruction error": "BiGAN",
+}
+
+
+def experiment(text):
+    """Keep questions, negations and references to a sample from starting experiments."""
+    if re.match(r"^(?:how|why|what|when|where|which|can i|do i|does|is|could i)\b", text):
+        return None
+    if re.search(r"\b(?:not|never|don['’]t|dont|without|avoid|stop|cancel)\b", text):
+        return None
+    method = any(phrase in text for phrase in XAI_METHODS)
+    xai = method or re.search(r"\b(xai|explanation|heatmap|interpolation|attribution|occlusion)\b", text)
+    modifiers = "|".join(["this", "the", "my", "that", "generated", *ORDINALS])
+    explain_image = re.search(r"\bexplain (?:(?:" + modifiers + r") )*(?:sample|image)\b", text)
+    run_method = re.search(r"\b(run|apply|show|compute|visualize|perform|generate|create)\b|^(?:please )?do\b", text)
+    if explain_image or re.search(r"\brun_xai\b|^xai (?:on|for)\b", text) or (xai and run_method):
+        return "run_xai"
+    if re.search(r"\b(generate|create|produce|draw)\b|\bmake\b.*\b(images?|x-rays?|samples?)\b|^sample\s+(?:from|with)\b", text):
+        return "generate_image"
+    return None
+
+
+def sample_number(text, default):
+    match = re.search(r"\b(" + "|".join(ORDINALS) + r") (?:sample|image)\b", text)
+    if match:
+        return ORDINALS.index(match[1]) + 1
+    return number(r"\b(?:image|sample)\s*(?:number|#)?\s*([+-]?\d+)\b", text, default)
+
+
 def local_plan(text):
     names = mentions(text)
-    label = next((c for c in CLASSES if c.lower().replace("_", " ") in text.replace("_", " ")), None)
+    words = text.replace("_", " ")
+    label = next((c for c in CLASSES if re.search(r"\b" + c.replace("_", " ").lower() + r"\b", words)), None)
     if "pneumonia" in text:
         label = "Viral Pneumonia"
-    metric = next((v for k, v in [("divers", "Diversity"), ("kid std", "KID Std"),
-                                  ("kid", "KID Mean"), ("fid", "FID")] if k in text), None)
+    metric = next((v for k, v in [(r"\bdivers", "Diversity"), (r"\bkid (?:std|standard deviation)", "KID Std"),
+                                  (r"\bkid\b", "KID Mean"), (r"\bfid\b", "FID")] if re.search(k, text)), None)
     args = {"models": names, "label": label, "metric": metric}
-    if re.search(r"\brun_xai\b|\b(run|apply|show|compute|visualize|perform|do)\b.*\b(xai|explanation|heatmap|interpolation|attribution)\b|explain (this|the|sample|image)", text):
-        return "run_xai", args
-    if re.search(r"\b(generate|create|make|produce|draw|sample)\b", text) and not re.search(r"^(why|how|what|which|can i|does)\b", text):
-        return "generate_image", args
+    action = experiment(text)
+    if action == "run_xai" and not names:
+        args["models"] = [model for phrase, model in XAI_METHODS.items() if phrase in text]
+    if action:
+        return action, args
     if ranking_direction(text) or "recommend" in text:
         return "recommend_model", args
     if len(names) > 1 or re.search(r"\b(compare|difference|versus|vs)\b", text):
@@ -53,6 +90,22 @@ def local_plan(text):
     if names or re.search(r"explain|how|why|what about|heatmap|xai|interpolation", text):
         return "explain_model", args
     return "help", args
+
+
+def experiment_args(action, text, local, params, batch):
+    """Keep explicit settings and batch references when merging provider arguments."""
+    requested = local["models"]
+    selected = params.get("models") or requested
+    if action == "generate_image" and ranking_direction(text) and len(selected) != 1:
+        raise planner.ToolError("Missing model for experiment")
+    if requested and any(name not in requested for name in selected):
+        raise planner.ToolError("Model differs from request")
+    label = local["label"] or params.get("label")
+    if action == "run_xai" and batch:
+        if not requested and "interpolation" not in text:
+            selected = [batch["model"]]
+        label = local["label"] or batch["label"]
+    return {**local, **params, "models": selected, "label": label}
 
 
 def respond(message, history, context=None):
@@ -73,7 +126,10 @@ def respond(message, history, context=None):
     focus = previous[:1] or ([ctx["model"]] if ctx.get("model") in MODELS else [])
     action, args = local_plan(text)
     online_action = False
-    provider = ctx.get("provider", "OpenAI" if ctx.get("online") else "Offline")
+    provider = ctx.get("provider", planner.DEFAULT_PROVIDER if ctx.get("online", True) else "Offline")
+    if provider in planner.DEFAULTS and not planner.has_key(provider):
+        result["mode"] = f"Local fallback · {provider} API key missing"
+        provider = "Offline"
     if provider in planner.DEFAULTS:
         selection = {"model": ctx.get("model"), "label": ctx.get("label"), "seed": ctx.get("seed")}
         session = ctx.get("session")
@@ -86,18 +142,11 @@ def respond(message, history, context=None):
                 body = params["content"]
                 result.update(mode=provider, models=mentions(body), tools=["project_facts"])
                 return answer(body)
-            if chosen != action or chosen not in ("generate_image", "run_xai"):
+            if chosen != action or chosen not in planner.ACTIONS:
+                if action in planner.ACTIONS:
+                    return answer("I couldn't match the experiment to your request. Please specify generation or XAI.")
                 raise planner.ToolError("Tool call did not match the requested operation")
-            if chosen == "generate_image" and ranking_direction(text) and not params.get("models"):
-                raise planner.ToolError("Missing model for experiment")
-            if len(args["models"]) == 1 and params.get("models") and params["models"] != args["models"]:
-                raise planner.ToolError("Model differs from request")
-            if chosen == "run_xai" and "latest_batch" in selection:
-                # A sample reference refers to the batch, even when sidebar defaults differ.
-                if not args["models"] and not re.search(r"interpolation|integrated gradients|occlusion|reconstruction", text):
-                    params["models"] = [source]
-                params["label"] = args["label"] or CLASSES[index]
-            args = {**args, **params}
+            args = experiment_args(action, text, args, params, selection.get("latest_batch"))
             online_action = True
             result.update(mode=provider, tools=["project_facts"])
         except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
@@ -108,10 +157,10 @@ def respond(message, history, context=None):
         if ("fid" in text and "kid" in text and not mentions(text)) or (
                 re.search(r"^(what (is|does)|define|explain|how is)\b", text) and not mentions(text)
                 and not direction and not re.search(r"score|model|\b(its|their|this|that)\b", text)):
-            defs = [f"**{k}** — {v}" for k, v in METRICS.items() if k.split()[0].lower() in text]
+            defs = [f"**{k}** — {v}" for k, v in METRICS.items() if re.search(r"\b" + k.split()[0].lower() + r"\b", text)]
             if defs:
                 return answer("\n\n".join(defs))
-        if "how" in text and "generate" in text:
+        if re.search(r"\bhow\b", text) and "generate" in text:
             return answer("Open Generate, choose a model and class, set the seed and image count, then click Generate images. Or ask me to generate images here.")
         if "dataset" in text or "what classes" in text:
             return answer("The COVID-19 Radiography Database contains 21,165 images. The project uses 64 × 64 grayscale images in four classes: COVID, Lung Opacity, Normal and Viral Pneumonia.")
@@ -134,9 +183,9 @@ def respond(message, history, context=None):
             names = list(MODELS)
     metric = args.get("metric") or "FID"
     session = ctx.get("session")
-    seed = number(r"\bseed\s*[:=]?\s*(\d{1,10})\b", text, args.get("seed", ctx.get("seed", 42)))
-    count = number(r"\b(?:generate|make|create|produce|draw)\s+(\d{1,6})\b", text, args.get("count", 1))
-    if count < 1 or count > 8 or not 0 <= seed <= 2147483647:
+    seed = number(r"\bseed\s*[:=]?\s*([+-]?\d+)\b", text, args.get("seed", ctx.get("seed", 42)))
+    count = number(r"\b(?:generate|make|create|produce|draw)\s+([+-]?\d+)\b", text, args.get("count", 1))
+    if action in planner.ACTIONS and (not 1 <= count <= 8 or not 0 <= seed <= 2147483647):
         return answer("Use 1–8 images and a seed between 0 and 2147483647.")
     if action == "help" and previous and re.search(r"\b(it|its|that one|why)\b", text):
         action = "explain_model"
@@ -168,10 +217,18 @@ def respond(message, history, context=None):
            (not names and (args.get("metric") or not focus) or direction or "recommend" in text))
     if rank:
         result["tools"].extend(["get_model_metrics", "recommend_model"])
-        scores = tools.get_model_metrics(names)
         if names == ["Diffusion"]:
             return answer(NOTE)
+        # A single named model is the subject of a question, not a comparison group.
+        subject = names[0] if len(names) == 1 and action == "recommend_model" and direction else None
+        if subject:
+            names = []
+        scores = tools.get_model_metrics(names)
         name, reason, ranked = tools.recommend_model(scores, metric, direction or "best")
+        if subject and subject != name:
+            value = scores.loc[scores.Model == subject, metric].iloc[0]
+            reason += f" **{subject}** scored {value:.6f}."
+
         if not args.get("metric"):
             reason += " I used FID as the default measure of image quality."
         result.update(ranking_metric=metric, candidates=names)
@@ -186,6 +243,8 @@ def respond(message, history, context=None):
             names = [session.batch[0][0]]
         if not (names or focus):
             return answer("Select a model or name one in your request.")
+        if action == "generate_image" and not names and ctx.get("model") in MODELS and not re.search(r"\b(it|same|that)\b", text):
+            names = [ctx["model"]]
         name = (names or focus)[0]
     result["models"] = [name]
     if session is None:
@@ -193,11 +252,18 @@ def respond(message, history, context=None):
     label = args.get("label") or ("Normal" if name == "Diffusion" else ctx.get("label", "Normal"))
     if action == "generate_image":
         result["tools"].append(action)
-        pictures, captions, elapsed = tools.generate_image(name, label, count, seed, session)
+        try:
+            pictures, captions, elapsed = tools.generate_image(name, label, count, seed, session)
+        except (FileNotFoundError, ValueError) as exc:
+            return answer(str(exc))
         body = f"{reason}\n\nGenerated {count} synthetic image(s) with **{name}** · {label} · Seed {seed} · {elapsed:.3f} s."
     elif action == "run_xai":
         result["tools"].append(action)
-        sample = number(r"(?:image|sample)\s*#?(\d{1,5})", text, args.get("sample", 1))
+        sample = sample_number(text, args.get("sample", 1))
+        if sample < 1:
+            return answer("Sample numbers start at 1.")
+        if "interpolation" in text and name not in ("cGAN", "ACGAN"):
+            return answer("Choose cGAN or ACGAN for latent interpolation.")
         if "batch" in session:
             source, index, _, batch_seed, _ = session.batch[0]
             if not args.get("label"):

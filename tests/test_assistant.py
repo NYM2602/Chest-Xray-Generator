@@ -1,7 +1,8 @@
-"""Offline assistant tests. No trained files or network connection needed."""
+"""Assistant tests. No trained files or network connection needed."""
 import io
 import json
 import unittest
+from http.client import IncompleteRead
 from urllib.error import HTTPError
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -11,8 +12,79 @@ from chatbot import tools
 
 
 class AssistantTests(unittest.TestCase):
+    def setUp(self):
+        # Never use developer credentials when running the suite.
+        self.enterContext(patch.dict("os.environ", OPENAI_API_KEY="", GEMINI_API_KEY=""))
+
     def ask(self, prompt, history=None, **kwargs):
         return get_response(prompt, history or [], dict(structured=True, **kwargs))
+
+    @patch.dict("os.environ", OPENAI_API_KEY="mock")
+    @patch("chatbot.planner.post")
+    def test_openai_default_and_history_isolation(self, post):
+        post.return_value = {"choices": [{"message": {"content": "OpenAI answer"}}]}
+        history = [dict(role="user", provider=name, content=body) for name, body in
+                   [("Gemini", "private"), (None, "blocked"), ("OpenAI", "same chat")]]
+        reply = self.ask("Which model performed best?", history)
+        self.assertEqual(reply["mode"], "OpenAI")
+        messages = post.call_args.args[1]["messages"]
+        self.assertEqual([m["content"] for m in messages[1:]], ["same chat", "Which model performed best?"])
+        self.ask("Explain CVAE", online=False)
+        post.assert_called_once()
+
+    @patch.dict("os.environ", OPENAI_API_KEY="mock")
+    @patch("chatbot.planner.urlopen", side_effect=IncompleteRead(b"private"))
+    def test_interrupted_request(self, request):
+        reply = self.ask("Which model performed worst?")
+        self.assertIn("Incomplete API response", reply["mode"])
+        self.assertNotIn("private", reply["mode"])
+        self.assertEqual(reply["models"], ["FVSBN"])
+
+    @patch("chatbot.tools.generate_image")
+    @patch("chatbot.tools.run_xai")
+    def test_non_actions_leave_batch_alone(self, xai, generate):
+        for message in ["Explain the CVAE", "How do I run XAI?", "Do not run XAI",
+                        "Show sample 2", "Don't generate images", "What does a sample mean?"]:
+            self.ask(message, model="CVAE", session={}, provider="Offline")
+        xai.assert_not_called()
+        generate.assert_not_called()
+
+    @patch.dict("os.environ", OPENAI_API_KEY="mock")
+    @patch("chatbot.planner.choose", return_value=("generate_image", {"models": [], "label": "Normal"}))
+    @patch("chatbot.tools.generate_image", return_value=([], [], .2))
+    def test_explicit_settings_override_provider_defaults(self, generate, choose):
+        self.ask("Generate 2 COVID images using CVAE with seed 0", session={}, model="ACGAN")
+        generate.assert_called_once_with("CVAE", "COVID", 2, 0, {})
+
+    @patch.dict("os.environ", OPENAI_API_KEY="mock")
+    @patch("chatbot.planner.choose", return_value=("generate_image", {}))
+    @patch("chatbot.tools.generate_image")
+    @patch("chatbot.tools.run_xai")
+    def test_wrong_action_does_not_replace_batch(self, xai, generate, choose):
+        reply = self.ask("Run XAI on sample 2", session={}, model="CVAE")
+        self.assertIn("specify", reply["content"])
+        xai.assert_not_called()
+        generate.assert_not_called()
+
+    @patch("chatbot.tools.run_xai", return_value=([], [], "Sample 2"))
+    def test_method_and_ordinal(self, xai):
+        self.ask("Can you run integrated gradients on the second sample?", provider="Offline", session={})
+        xai.assert_called_once_with("CNADE", "Normal", 42, {}, 2)
+        self.ask("Show XAI on the generated image", model="CVAE", provider="Offline", session={})
+        self.assertEqual(xai.call_count, 2)
+
+    @patch("chatbot.tools.generate_image")
+    def test_invalid_numbers(self, generate):
+        for msg in ["Generate -2 images", "Generate 10000000 images", "Generate with seed -1",
+                    "Generate with seed 123456789123"]:
+            self.assertIn("1–8", self.ask(msg, session={}, model="CVAE")["content"])
+        generate.assert_not_called()
+
+    def test_named_subject_is_not_its_own_comparison_group(self):
+        reply = self.ask("Does ACGAN have the highest FID?")
+        self.assertEqual(reply["models"], ["FVSBN"])
+        self.assertIn("104.888962", reply["content"])
+        self.assertEqual(self.ask("Worst KID standard deviation")["models"], ["FVSBN"])
 
     def test_recommendation(self):
         result = self.ask("Which model has the lowest KID?")
@@ -56,9 +128,11 @@ class AssistantTests(unittest.TestCase):
                 facts = json.loads(system.splitlines()[-1])["project"]
                 self.assertEqual(facts["scores"], tools.get_model_metrics([]).to_dict("records"))
                 self.assertNotIn("recommend_model", json.dumps(payload))
-                history.extend([dict(role="user", content=question), dict(role="assistant", **reply)])
+                history.extend([dict(role="user", provider=provider, content=question),
+                                dict(role="assistant", provider=provider, **reply)])
         rank.assert_not_called()
 
+    @patch.dict("os.environ", GEMINI_API_KEY="mock")
     @patch("chatbot.tools.generate_image", return_value=([], [], .2))
     @patch("chatbot.planner.choose", return_value=("generate_image", {"models": ["CNADE"]}))
     def test_online_experiment_uses_provider_choice(self, choose, generate):
@@ -108,6 +182,7 @@ class AssistantTests(unittest.TestCase):
         self.assertNotIn("count", schemas["run_xai"])
         self.assertNotIn("sample", schemas["generate_image"])
 
+    @patch.dict("os.environ", OPENAI_API_KEY="mock")
     @patch("chatbot.planner.choose")
     def test_xai_fallback_preserves_safe_error(self, choose):
         choose.side_effect = HTTPError("private-url", 429, "secret", {}, None)
@@ -156,7 +231,7 @@ class AssistantTests(unittest.TestCase):
         parts = [{"thought": True, "text": "hidden"}, {"text": "CVAE scored 250.991730 on FID."}]
         reply = {"candidates": [{"content": {"parts": parts}}]}
         request.return_value = io.BytesIO(json.dumps(reply).encode())
-        history = [{"role": "assistant", "content": "CVAE", "pictures": [object()]}]
+        history = [{"role": "assistant", "provider": "Gemini", "content": "CVAE", "pictures": [object()]}]
         result = self.ask("Show me its scores", history, provider="Gemini")
         self.assertEqual(result["mode"], "Gemini")
         self.assertEqual(result["content"], parts[1]["text"])
@@ -171,6 +246,7 @@ class AssistantTests(unittest.TestCase):
         request.side_effect = TimeoutError()
         self.assertIn("fallback", self.ask("Compare CVAE and CNADE", provider="Gemini")["mode"])
 
+    @patch.dict("os.environ", GEMINI_API_KEY="mock")
     @patch("chatbot.tools.generate_image")
     @patch("chatbot.planner.choose", return_value=("generate_image", {"models": ["CVAE"]}))
     def test_rejected_action_is_discarded(self, choose, generate):

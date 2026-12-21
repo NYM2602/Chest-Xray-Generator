@@ -1,4 +1,3 @@
-import os
 import streamlit as st
 from chatbot import planner
 from chatbot.chatbot import get_response
@@ -13,16 +12,20 @@ def show():
     if "conversation" not in s:
         s.conversation = []
     latest = s.batch[0] if "batch" in s else ("ACGAN", 2, 1, 42, s.device)
-    provider = st.selectbox("Assistant mode", ["Offline", "Gemini", "OpenAI"], key="chat_provider")
+    # Streamlit discards widget state when the user navigates to another page.
+    if "chat_provider" not in s:
+        s.chat_provider = s.get("assistant_provider", planner.DEFAULT_PROVIDER)
+    provider = st.selectbox("Assistant mode", [*planner.DEFAULTS, "Offline"], key="chat_provider")
+    s.assistant_provider = provider
     if provider == "Offline":
         st.caption("Local tool selection. No API key needed.")
     else:
         key_name = provider.upper() + "_API_KEY"
-        if not os.getenv(key_name, "").strip():
+        if not planner.has_key(provider):
             st.warning(f"{key_name} is missing. Using Offline until you set the key and restart Streamlit.")
             provider = "Offline"
         else:
-            st.caption(f"{planner.model_id(provider)} · {provider} may receive your question, six recent text messages, settings, project descriptions and recorded scores. Images and weights stay local. API charges may apply. Keep personal data out of chat.")
+            st.caption(f"{planner.model_id(provider)} · {provider} may receive your question, up to six recent messages from this provider, settings, project descriptions and recorded scores. Images and weights stay local. API charges may apply. Keep personal data out of chat.")
     with st.expander("Experiment defaults", expanded=not s.conversation):
         a, b, c = st.columns(3)
         model = a.selectbox("Default model", list(FILES), index=list(FILES).index(latest[0]), key="chat_model")
@@ -37,7 +40,7 @@ def show():
                                       ["Compare cGAN and ACGAN", "Which model has the lowest FID?", "Why are CVAE images blurry?"]):
             if col.button(title, width="stretch"):
                 example = prompt
-        st.markdown("Try **Generate 2 COVID images using the lowest FID** followed by **Run XAI on sample 2**. GAN interpolation creates a new sequence.")
+        st.markdown("Try **Generate 2 COVID images with CVAE** followed by **Run XAI on sample 2**.")
     elif st.button("Clear chat"):
         s.conversation = []
         st.rerun()
@@ -47,7 +50,9 @@ def show():
         ctx = dict(session=s, structured=True, provider=provider, model=model, label=label, seed=seed)
         with st.spinner("Working on your request…"):
             reply = get_response(message, s.conversation, ctx)
-        s.conversation.extend([dict(role="user", content=message), dict(role="assistant", **reply)])
+        shared_with = provider if reply.get("mode") == provider else None
+        s.conversation.extend([dict(role="user", provider=shared_with, content=message),
+                               dict(role="assistant", provider=shared_with, **reply)])
         s.conversation = s.conversation[-30:]
         st.rerun()
     for i, item in enumerate(s.conversation):

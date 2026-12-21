@@ -33,7 +33,7 @@ Use **Notebook metrics** to switch between FID, KID mean, KID standard deviation
 
 ### Assistant
 
-Open **Assistant** in the sidebar. Local mode uses a rule-based planner, the project knowledge base and the current metrics CSV. It works without an API key. Model descriptions and score comparisons work without checkpoints. Generating images and computing explanations require the corresponding local weights.
+Open **Assistant** in the sidebar. Offline mode uses a rule-based planner, the project knowledge base and the current metrics CSV. It works without an API key. Model descriptions and score comparisons work without checkpoints. Generating images and computing explanations require the corresponding local weights.
 
 Try these messages in order.
 
@@ -70,7 +70,7 @@ Choose the provider under **Assistant → Assistant mode**. Existing shell varia
 
 #### Choose an assistant mode
 
-Open **Assistant → Assistant mode**. **Offline** is the default and needs no key. **Gemini** and **OpenAI** receive the seven models’ recorded scores, evaluation details, metric definitions and model descriptions. They interpret your question and write their own answers. For example, asking which model performed best without specifying a metric leaves the choice of metric to the provider. The app validates requests for generation and XAI and runs those experiments locally. Install the current requirements before starting the app.
+Open **Assistant → Assistant mode**. **OpenAI** is selected by default. If `OPENAI_API_KEY` is missing, the app shows a warning and uses **Offline**. You can choose **Gemini** or **Offline** at any time. The app remembers your choice when you change pages in the same session. **Gemini** and **OpenAI** receive the seven models’ recorded scores, evaluation details, metric definitions and model descriptions. They interpret your question and write their own answers. For example, asking which model performed best without specifying a metric leaves the choice of metric to the provider. The app validates requests for generation and XAI and runs those experiments locally. Install the current requirements before starting the app.
 
 After installing the dependencies in [Run with Python 3.12](#run-with-python-312), stop any running server with Ctrl+C. Run your preferred block from the project folder in PowerShell. Select that provider in the app after it starts.
 
@@ -109,9 +109,9 @@ export OPENAI_API_KEY OPENAI_MODEL=gpt-4.1-mini
 .venv/bin/python -m streamlit run app.py
 ```
 
-**Privacy and fallback.** API calls may incur charges. Keep keys out of Git. The selected provider can receive your question, up to six recent text messages, selection settings, project facts including all recorded scores, and tool definitions. This can include text from a previous mode. Clear chat before switching if you want to exclude that history. Images and weights stay local. If a key is missing or a call fails, the app shows a notice and uses local rules. It never automatically switches to another paid provider.
+**Privacy and fallback.** API calls may incur charges. Keep keys out of Git. The selected provider can receive your question, up to six recent text messages, selection settings, project facts including all recorded scores, and tool definitions. Chat history sent to a provider only includes turns from that provider. Offline conversations and locally blocked questions stay local. Use **Clear chat** to start over. Images and weights stay local. If a key is missing or a call fails, the app shows a notice and uses local rules. It never automatically switches to another paid provider.
 
-Run the assistant tests from the project root in the project environment with `python -m unittest discover -s tests -p test_assistant.py`. The tests simulate API responses and do not require a paid account.
+Run the assistant tests from the project root in the project environment with `python -m unittest discover -s tests -p "test_assistant*.py"`. The tests simulate API responses and do not require a paid account.
 
 ## Run with Python 3.12
 
