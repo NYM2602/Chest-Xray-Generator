@@ -5,24 +5,32 @@ A Streamlit-based application for generating synthetic chest X-ray images using 
 
 A local Streamlit interface for the AI442 chest X-ray project. It runs independently of Colab and the training dataset. All outputs are experimental. Do not use them for diagnosis or upload identifiable medical images.
 
-## Start on Windows
+## Run with Python 3.12
 
-Unzip the folder, open a terminal in the folder containing app.py and run these commands with Python 3.11 or 3.12.
+Install Python 3.12 and open a terminal in the project folder containing `app.py`. The commands below create a virtual environment and use its Python directly. If you already have a 3.12 environment, skip the first line.
+
+### Windows (PowerShell)
 
 ```powershell
-py -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe -m streamlit run app.py
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe --version
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -c "import torch; print('CUDA available:', torch.cuda.is_available())"
+.\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-On macOS or Linux use the following commands.
+### macOS or Linux
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m streamlit run app.py
+python3.12 -m venv .venv
+.venv/bin/python --version
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m streamlit run app.py
 ```
+
+Check that the version starts with `Python 3.12`. To launch the app again, run just the last command for your operating system. A CUDA result of `False` means the app will use the CPU.
 
 The overview and recorded results work immediately. For live inference, put at least one trained file in weights/ and refresh the app. Checkpoint files are not bundled. Use the same Python environment for Streamlit and PyTorch. CUDA is selected automatically if available. For NVIDIA support install a compatible PyTorch build from https://pytorch.org/get-started/locally/ inside that environment. Start with one image on a 4 GB GPU. The cache retains one model per browser session. Close extra tabs if memory is limited.
 
@@ -48,7 +56,7 @@ Defaults match the Phase 2 notebook. Grayscale 64 × 64, class order COVID, Lung
 
 1. Open Overview to see previously generated grids and model descriptions.
 2. Choose Generate, select an available model, then save individual PNGs or a ZIP. The exported samples keep the original 64 × 64 resolution.
-3. In Explainability use a generated sample or a de-identified PNG/JPEG. For conditional models match the class to the image. The GAN interpolation views generate their own endpoints. Pixel models use row-major ordering. The map only includes pixels before the target.
+3. In Explainability, cGAN and ACGAN generate their own interpolation sequences. For the other five models, choose a sample from the latest Generate batch in this session or upload a de-identified chest X-ray (PNG or JPEG). An upload takes precedence until you remove it. Review the preview and select the matching class when applicable. The app converts images to 64 × 64 grayscale and does not verify their content.
 4. Open Compare to explore recorded scores. Add two or more models to compare fresh images with the same seed and view single-sample times. Different architectures use randomness differently. Diffusion can take much longer than GANs.
 
 The three archived grids and data/metrics.csv come from the earlier completed team notebook. They do not update when you change weights. Add comparable results to the blank rows only after evaluation under a common protocol. Phase 2 BiGAN uses a different feature extraction pipeline. Binary outputs and the Normal-only diffusion training subset further limit direct comparisons.
