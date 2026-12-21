@@ -5,6 +5,34 @@ A Streamlit-based application for generating synthetic chest X-ray images using 
 
 A local Streamlit interface for the AI442 chest X-ray project. It runs independently of Colab and the training dataset. All outputs are experimental. Do not use them for diagnosis or upload identifiable medical images.
 
+## Application Preview
+
+### Overview
+
+Explore the four classes in the 21,165-image dataset and see which explanation method each model uses. The notebook gallery lets you browse saved examples from ACGAN, cGAN, and CVAE before loading any weights.
+
+![Overview showing the dataset summary, archived ACGAN samples, and model guide](assets/screenshots/overview.webp)
+
+### Generate
+
+Choose a model, set the seed and batch size, and select a class for conditional models. This example uses cGAN to generate four synthetic images with the COVID label and seed 42. Download individual PNGs or save the batch as a ZIP.
+
+![Generate page showing four synthetic cGAN chest X-rays for the COVID class with seed 42](assets/screenshots/generate.webp)
+
+### Explainability
+
+Select a model to see how its explanation works. In this ACGAN example, the COVID label stays fixed while the generator moves between two noise vectors. Follow the sequence to see which features change and which stay consistent.
+
+![ACGAN latent interpolation with the COVID label held fixed across the sequence](assets/screenshots/explainability.webp)
+
+### Compare
+
+Use **Notebook metrics** to switch between FID, KID mean, KID standard deviation, and diversity. The chart below shows FID, where lower values indicate a closer match to the reference images in feature space. Open **Side by side** to compare fresh samples and generation times.
+
+![Compare page showing a horizontal FID chart for all seven models](assets/screenshots/compare.webp)
+
+> **Reading the Diffusion score** — Diffusion was evaluated on 202 Normal images drawn from its training pool. The six conditional models used 808 balanced test images across four classes. Treat the Diffusion results as exploratory and exclude them from direct rankings.
+
 ## Run with Python 3.12
 
 Install Python 3.12 and open a terminal in the project folder containing `app.py`. The commands below create a virtual environment and use its Python directly. If you already have a 3.12 environment, skip the first line.
@@ -59,7 +87,7 @@ Defaults match the Phase 2 notebook. Grayscale 64 × 64, class order COVID, Lung
 3. In Explainability, cGAN and ACGAN generate their own interpolation sequences. For the other five models, choose a sample from the latest Generate batch in this session or upload a de-identified chest X-ray (PNG or JPEG). An upload takes precedence until you remove it. Review the preview and select the matching class when applicable. The app converts images to 64 × 64 grayscale and does not verify their content.
 4. Open Compare to explore recorded scores. Add two or more models to compare fresh images with the same seed and view single-sample times. Different architectures use randomness differently. Diffusion can take much longer than GANs.
 
-The three archived grids and data/metrics.csv come from the earlier completed team notebook. They do not update when you change weights. Add comparable results to the blank rows only after evaluation under a common protocol. Phase 2 BiGAN uses a different feature extraction pipeline. Binary outputs and the Normal-only diffusion training subset further limit direct comparisons.
+The gallery contains three archived sample grids. The scores in `data/metrics.csv` come from the Phase 2 notebook and stay fixed when you switch checkpoints. Binary outputs from FVSBN and CNADE can affect comparisons with grayscale images.
 
 ## Check the actual files
 
