@@ -31,8 +31,6 @@ Use **Notebook metrics** to switch between FID, KID mean, KID standard deviation
 
 ![Compare page showing a horizontal FID chart for all seven models](assets/screenshots/compare.webp)
 
-> **Reading the Diffusion score** — Diffusion was evaluated on 202 Normal images drawn from its training pool. The six conditional models used 808 balanced test images across four classes. Treat the Diffusion results as exploratory and exclude them from direct rankings.
-
 ## Run with Python 3.12
 
 Install Python 3.12 and open a terminal in the project folder containing `app.py`. The commands below create a virtual environment and use its Python directly. If you already have a 3.12 environment, skip the first line.
