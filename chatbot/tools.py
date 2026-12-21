@@ -1,0 +1,69 @@
+import json
+from pathlib import Path
+import pandas as pd
+from utils.model_loader import ROOT, CLASSES, generate, load
+from utils.visualization import METHODS, gray
+from views.explainability import GUIDE, explain
+
+MODELS = json.loads(Path(__file__).with_name("knowledge_base.json").read_text(encoding="utf-8"))
+METRICS = {
+    "FID": "Fréchet Inception Distance compares the means and covariances of real and generated image features. Lower values indicate a closer match.",
+    "KID Mean": "Kernel Inception Distance compares feature distributions using a kernel. Lower mean values indicate a closer match.",
+    "KID Std": "KID standard deviation measures how much KID varied across sampled subsets. A small spread alone does not imply high quality.",
+    "Diversity": "Average absolute pixel differences between randomly paired samples within each class. Higher values show variation, which can also come from noise or binary pixels."
+}
+NOTE = "Diffusion used 202 Normal images from its training pool. Its scores are exploratory and excluded from rankings against the six models evaluated on 808 balanced images."
+
+
+def get_model_metrics(names):
+    df = pd.read_csv(ROOT / "data/metrics.csv").set_index("Model")
+    return df.loc[names or list(MODELS), list(METRICS)].reset_index()
+
+
+def compare_models(names):
+    return "\n\n".join(f"**{n}** — {MODELS[n]}" for n in names)
+
+
+def recommend_model(scores, metric):
+    candidates = scores[scores.Model != "Diffusion"].dropna(subset=[metric])
+    if candidates.empty:
+        raise ValueError("No comparable conditional model scores are available.")
+    best = candidates.sort_values(metric, ascending=metric != "Diversity").iloc[0]
+    return best.Model, f"**{best.Model}** has the {'highest' if metric == 'Diversity' else 'lowest'} {metric} among the selected conditional models ({best[metric]:.6f})."
+
+
+def explain_model(name):
+    return f"**{name}** — {MODELS[name]}\n\n**{METHODS[name]}** — {GUIDE[name]}"
+
+
+def generate_image(name, label, count, seed, session):
+    if name == "Diffusion" and label != "Normal":
+        raise ValueError("Diffusion only supports Normal. Choose a conditional model for that label.")
+    index = CLASSES.index(label)
+    images, seconds = generate(name, load(name, session), index, count, seed)
+    session.batch = (name, index, count, seed, session.device), images, seconds
+    return [gray(x) for x in images], [f"{name} · {label} · Sample {i+1}" for i in range(count)], seconds
+
+
+def run_xai(name, label, seed, session, sample):
+    image = None
+    if name not in ("cGAN", "ACGAN"):
+        if "batch" not in session:
+            raise ValueError("Generate a batch first, or use the Explainability page to upload a chest X-ray.")
+        (source, index, count, _, _), images, _ = session.batch
+        if not 1 <= sample <= count:
+            raise ValueError(f"Choose a sample from 1 to {count}.")
+        if CLASSES[index] != label or (name == "Diffusion" and label != "Normal"):
+            raise ValueError("The chosen label differs from the batch or training subset. Use Explainability to review the input.")
+        image = images[sample - 1]
+        detail = f"Input from {source} · {label} · Sample {sample}."
+    else:
+        detail = f"New interpolation for {label} with seed {seed}. No uploaded image is used."
+    model = load(name, session)
+    step = min(250, getattr(model, "steps", 1000) - 1)
+    if name in ("FVSBN", "CNADE"):
+        detail += " Target pixel (32, 32)."
+    if name == "Diffusion":
+        detail += f" Noise step {step}."
+    pictures, captions = explain(name, model, image, CLASSES.index(label), seed, 2080, step)
+    return pictures, captions, detail

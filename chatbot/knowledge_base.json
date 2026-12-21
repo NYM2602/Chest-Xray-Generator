@@ -1,0 +1,9 @@
+{
+  "cGAN": "A conditional GAN feeds a class label and random noise to a generator. A discriminator checks whether a labeled image looks real. Change the seed to see variation within one class.",
+  "ACGAN": "The discriminator learns two tasks during training. It distinguishes real from generated images and predicts the class. That second task gives the generator an extra incentive to respect the requested label.",
+  "BiGAN": "BiGAN trains an encoder alongside its generator. The encoder maps an image back to a latent vector, so you can reconstruct an image and inspect where the reconstruction differs.",
+  "CVAE": "The encoder maps a labeled image to a distribution of latent vectors. The decoder reconstructs an image from a vector and a label. Pixel-wise reconstruction loss can favor averaging plausible details, which can make edges look blurry.",
+  "FVSBN": "A fully visible sigmoid belief network samples binary pixels in reading order. Each pixel depends on the class and a weighted sum of earlier pixels. Its weights make direct contributions easy to inspect.",
+  "CNADE": "Conditional NADE predicts each binary pixel using a hidden layer that summarizes the class and earlier pixels. Its nonlinear dependencies distinguish it from FVSBN. Sampling is sequential, so it can be slower than a GAN.",
+  "Diffusion": "The U-Net predicts noise at each of 1,000 denoising steps. Sampling starts from noise and gradually removes it. This unconditional model trained on Normal images only, so it cannot generate a requested disease class."
+}

@@ -31,6 +31,35 @@ Use **Notebook metrics** to switch between FID, KID mean, KID standard deviation
 
 ![Compare page showing a horizontal FID chart for all seven models](assets/screenshots/compare.webp)
 
+### Assistant
+
+Open **Assistant** in the sidebar. Local mode uses a rule-based planner, the project knowledge base and the current metrics CSV. It works without an API key. Model descriptions and score comparisons work without checkpoints. Generating images and computing explanations require the corresponding local weights.
+
+Try these messages in order.
+
+1. **Compare cGAN and ACGAN** shows how their training differs and displays the recorded scores.
+2. **Generate 2 COVID images using the lowest FID** looks up the results, selects the lowest-FID conditional model and runs the existing sampler. The reply shows the tool sequence, seed, elapsed time and image downloads.
+3. **Generate 2 Normal images with CVAE** creates a new batch.
+4. **Run XAI on sample 2** uses the second image from that batch. CVAE shows its reconstruction and occlusion map. cGAN and ACGAN always create a fresh interpolation instead.
+5. **What is its FID?** looks up the model from the previous answer.
+
+The default recommendation criterion is lowest FID. Ask for highest diversity or lowest KID mean to change the criterion. The assistant ranks the six conditional models together. Diffusion's Normal-only evaluation used a different reference set with training overlap, so the assistant displays its scores separately from rankings. The CSV contains recorded results and does not evaluate new weights.
+
+The assistant and Generate share the latest batch in this session. Use Explainability for image uploads, other target pixels or diffusion timesteps. Clear chat removes the conversation, while the latest batch remains available. Keep patient data out of chat.
+
+#### Optional OpenAI tool selection
+
+Set the environment variable `OPENAI_API_KEY` before launching Streamlit. Optionally set `OPENAI_MODEL` to a Chat Completions model that supports function calling (default `gpt-4.1-mini`). In PowerShell, the following prompts for the key without adding it to command history.
+
+```powershell
+$env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "API key" -AsSecureString)).Password
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+Enable **Use OpenAI for tool selection** under **Experiment defaults and online mode**. For requests routed online, the app sends the question, up to six recent text messages, selection settings and tool definitions. Images, weights and CSV files stay local. Online calls may incur charges. Keep the key out of Git. If the request fails, the app uses local routing and labels the fallback. The app builds answers from local project data in both modes.
+
+Run the assistant tests from the project root in the project environment with `python -m unittest discover -s tests -p test_assistant.py`. The tests simulate API responses and do not require a paid account.
+
 ## Run with Python 3.12
 
 Install Python 3.12 and open a terminal in the project folder containing `app.py`. The commands below create a virtual environment and use its Python directly. If you already have a 3.12 environment, skip the first line.
@@ -99,7 +128,8 @@ For trusted Pickle files add --trust-pickle. For the entire diffusion schedule a
 
 ## Code map
 
-- app.py handles sidebar navigation and device selection. views/ contains the four screens.
+- app.py handles sidebar navigation and device selection. views/ contains the five screens.
+- chatbot/ contains the project knowledge base, assistant tools, prompts and routing logic.
 - architectures/ contains the model classes from the Phase 2 notebook. generation/ contains inference routines. The GAN models share a sampler.
 - xai/ contains the explanation algorithms. ACGAN shares cGAN's interpolation routine.
 - utils/ holds checkpoint loading, preprocessing and display helpers. assets/ contains the stylesheet and archived figures. .streamlit/config.toml controls the theme.

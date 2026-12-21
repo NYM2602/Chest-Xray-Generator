@@ -1,11 +1,11 @@
 import streamlit as st
 import torch
 from utils.model_loader import FILES, ROOT, locate
-from views import home, generate, explainability, comparison
+from views import home, generate, explainability, comparison, assistant
 
 st.set_page_config(page_title="X-ray Studio", page_icon="🩻", layout="wide")
 st.markdown("<style>" + (ROOT / "assets/style.css").read_text() + "</style>", unsafe_allow_html=True)
-pages = {"Overview": home, "Generate": generate, "Explainability": explainability, "Compare": comparison}
+pages = {"Overview": home, "Generate": generate, "Explainability": explainability, "Compare": comparison, "Assistant": assistant}
 session = st.session_state
 with st.sidebar:
     st.markdown('<div class="brand">X-ray <span>Studio</span></div>', unsafe_allow_html=True)
