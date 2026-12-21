@@ -47,9 +47,30 @@ The default recommendation criterion is lowest FID. Ask for highest diversity or
 
 The assistant and Generate share the latest batch in this session. Use Explainability for image uploads, other target pixels or diffusion timesteps. Clear chat removes the conversation, while the latest batch remains available. Keep patient data out of chat.
 
+#### Load API keys from a local .env file
+
+You can skip this section for Offline mode. To use Gemini or OpenAI, create a file named `.env` beside `app.py`. The app reads it automatically at startup. Use the commands below from the project folder after installing Python 3.12 and creating the virtual environment.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
+```
+
+Fill in `GEMINI_API_KEY`, `OPENAI_API_KEY`, or both. Save the file as `.env`, not `.env.txt`. Keep real keys out of `.env.example` and Git. On macOS or Linux, copy the template with `cp -n .env.example .env` and edit it locally.
+
+To check which keys are present without printing them, then launch the app, run the following in PowerShell.
+
+```powershell
+.\.venv\Scripts\python.exe -c "import os; from dotenv import load_dotenv; load_dotenv('.env'); print('Gemini:', bool(os.getenv('GEMINI_API_KEY', '').strip())); print('OpenAI:', bool(os.getenv('OPENAI_API_KEY', '').strip()))"
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+Choose the provider under **Assistant → Assistant mode**. Existing shell variables take precedence. Restart Streamlit after editing the file. The shell commands below are an alternative to using a file.
+
 #### Choose an assistant mode
 
-Open **Assistant → Assistant mode**. **Offline** is the default and needs no key. **Gemini** and **OpenAI** can select tools using natural language. The same local code validates requests, reads scores from the CSV, runs the models and builds replies. No additional Python packages are required.
+Open **Assistant → Assistant mode**. **Offline** is the default and needs no key. **Gemini** and **OpenAI** can select tools using natural language. The same local code validates requests, reads scores from the CSV, runs the models and builds replies. Install the current requirements before starting the app.
 
 After installing the dependencies in [Run with Python 3.12](#run-with-python-312), stop any running server with Ctrl+C. Run your preferred block from the project folder in PowerShell. Select that provider in the app after it starts.
 

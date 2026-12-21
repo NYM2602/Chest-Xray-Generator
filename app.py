@@ -1,7 +1,10 @@
 import streamlit as st
 import torch
+from dotenv import load_dotenv
 from utils.model_loader import FILES, ROOT, locate
 from views import home, generate, explainability, comparison, assistant
+
+load_dotenv(ROOT / ".env", override=False)
 
 st.set_page_config(page_title="X-ray Studio", page_icon="🩻", layout="wide")
 st.markdown("<style>" + (ROOT / "assets/style.css").read_text() + "</style>", unsafe_allow_html=True)
