@@ -1,4 +1,4 @@
-"""Optional text-only tool selection. Local code validates and executes calls."""
+"""Online answers from project data, with optional local experiments."""
 import json
 import os
 from urllib.parse import quote
@@ -6,14 +6,15 @@ from urllib.request import Request, urlopen
 from .prompts import SYSTEM
 
 ACTIONS = {
-    "get_model_metrics": "Look up recorded scores for one or more models.",
-    "compare_models": "Compare models and their scores.",
-    "recommend_model": "Rank comparable models by a metric.",
-    "explain_model": "Describe a model and its explanation method.",
-    "generate_image": "Generate synthetic images, optionally after ranking.",
-    "run_xai": "Calculate an explanation on a sample or interpolate GAN vectors.",
-    "help": "Describe supported requests."
+    "generate_image": "Generate a batch of synthetic images with one model.",
+    "run_xai": "Compute a local explanation or interpolation."
 }
+
+
+def text_reply(content):
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("No answer returned")
+    return "answer", {"content": content.strip()}
 
 
 DEFAULTS = {"Gemini": "gemini-3.6-flash", "OpenAI": "gpt-4.1-mini"}
@@ -41,11 +42,14 @@ def gemini_call(messages, props):
         "systemInstruction": {"parts": [{"text": messages[0]["content"]}]},
         "contents": turns,
         "tools": [{"functionDeclarations": declarations}],
-        "toolConfig": {"functionCallingConfig": {"mode": "ANY"}}
+        "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}}
     }
     reply = post(url, payload, {"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()})
     parts = reply["candidates"][0]["content"]["parts"]
-    call, = [part["functionCall"] for part in parts if "functionCall" in part]
+    calls = [part["functionCall"] for part in parts if "functionCall" in part]
+    if not calls:
+        return text_reply("".join(p.get("text", "") for p in parts if not p.get("thought")))
+    call, = calls
     return call["name"], call.get("args", {})
 
 
@@ -54,36 +58,42 @@ def openai_call(messages, props):
     tools = [{"type": "function", "function": {"name": k, "description": v, "parameters": schema}}
              for k, v in ACTIONS.items()]
     payload = {"model": model_id("OpenAI"), "messages": messages, "tools": tools,
-               "tool_choice": "required", "parallel_tool_calls": False, "store": False}
+               "tool_choice": "auto", "parallel_tool_calls": False, "store": False}
     headers = {"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"].strip()}
     reply = post("https://api.openai.com/v1/chat/completions", payload, headers)
-    call, = reply["choices"][0]["message"]["tool_calls"]
+    message = reply["choices"][0]["message"]
+    if not message.get("tool_calls"):
+        return text_reply(message.get("content"))
+    call, = message["tool_calls"]
     function = call["function"]
     return function["name"], json.loads(function["arguments"])
 
 
-def choose(message, history, models, classes, metrics, context, provider="OpenAI"):
+def choose(message, history, facts, context, provider="OpenAI"):
+    models = list(facts["models"])
+    classes = facts["classes"]
     props = {
         "models": {"type": "array", "items": {"type": "string", "enum": models}},
-        "metric": {"type": "string", "enum": metrics},
         "label": {"type": "string", "enum": classes},
         "seed": {"type": "integer"},
         "count": {"type": "integer"}
     }
-    messages = [{"role": "system", "content": SYSTEM + "\nCurrent selection: " + json.dumps(context)}]
+    messages = [{"role": "system", "content": SYSTEM + "\n" + json.dumps({"project": facts, "selection": context})}]
     for item in history[-6:]:
         if item["role"] in ("user", "assistant"):
             messages.append({"role": item["role"], "content": item["content"][:700]})
     messages.append({"role": "user", "content": message})
     router = {"OpenAI": openai_call, "Gemini": gemini_call}[provider]
     action, args = router(messages, props)
+    if action == "answer":
+        return action, args
     if action not in ACTIONS or not isinstance(args, dict) or not set(args) <= props.keys():
         raise ValueError("Unsupported tool request")
     names = args.get("models", [])
-    if not isinstance(names, list) or any(n not in models for n in names):
+    if not isinstance(names, list) or len(names) > 1 or any(n not in models for n in names):
         raise ValueError("Unknown model")
-    if args.get("metric") not in metrics + [None] or args.get("label") not in classes + [None]:
-        raise ValueError("Invalid metric or class")
+    if args.get("label") not in classes + [None]:
+        raise ValueError("Invalid class")
     for key, low, high in [("count", 1, 8), ("seed", 0, 2147483647)]:
         if key in args and (type(args[key]) is not int or not low <= args[key] <= high):
             raise ValueError("Invalid sampling parameters")

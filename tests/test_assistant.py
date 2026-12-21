@@ -19,18 +19,50 @@ class AssistantTests(unittest.TestCase):
         self.assertNotIn("Diffusion", result["table"].Model.tolist())
         self.assertEqual(self.ask("Highest diversity?")["models"], ["FVSBN"])
 
-    @patch("chatbot.planner.choose")
-    def test_opposite_questions_in_one_chat(self, choose):
-        for provider in ("Offline", "OpenAI", "Gemini"):
+    def test_opposite_questions_in_one_chat(self):
+        history = []
+        for word, model in [("best", "ACGAN"), ("worst", "FVSBN"), ("best", "ACGAN")]:
+            question = f"Which model performed {word}?"
+            reply = self.ask(question, history, model="CVAE")
+            self.assertEqual(reply["models"], [model])
+            self.assertEqual(reply["table"].Model.iloc[0], model)
+            self.assertIn("FID", reply["content"])
+            history.extend([dict(role="user", content=question), dict(role="assistant", **reply)])
+
+    @patch("chatbot.tools.recommend_model")
+    @patch("chatbot.planner.post")
+    @patch.dict("os.environ", {"OPENAI_API_KEY": "mock", "GEMINI_API_KEY": "mock"})
+    def test_provider_interprets_unranked_scores(self, post, rank):
+        for provider in ("OpenAI", "Gemini"):
             history = []
-            for word, model in [("best", "ACGAN"), ("worst", "FVSBN"), ("best", "ACGAN")]:
+            for word, body in [("best", "ACGAN by FID, FVSBN by diversity."),
+                               ("worst", "FVSBN by FID, CVAE by diversity.")]:
+                if provider == "OpenAI":
+                    post.return_value = {"choices": [{"message": {"content": body}}]}
+                else:
+                    post.return_value = {"candidates": [{"content": {"parts": [{"text": body}]}}]}
                 question = f"Which model performed {word}?"
-                reply = self.ask(question, history, provider=provider, model="CVAE")
-                self.assertEqual(reply["models"], [model])
-                self.assertEqual(reply["table"].Model.iloc[0], model)
-                self.assertIn("FID", reply["content"])
+                reply = self.ask(question, history, provider=provider)
+                self.assertEqual(reply["content"], body)
+                self.assertEqual(reply["mode"], provider)
+                payload = post.call_args.args[1]
+                if provider == "OpenAI":
+                    system = payload["messages"][0]["content"]
+                    self.assertEqual(payload["tool_choice"], "auto")
+                else:
+                    system = payload["systemInstruction"]["parts"][0]["text"]
+                    self.assertEqual(payload["toolConfig"]["functionCallingConfig"]["mode"], "AUTO")
+                facts = json.loads(system.splitlines()[-1])["project"]
+                self.assertEqual(facts["scores"], tools.get_model_metrics([]).to_dict("records"))
+                self.assertNotIn("recommend_model", json.dumps(payload))
                 history.extend([dict(role="user", content=question), dict(role="assistant", **reply)])
-        choose.assert_not_called()
+        rank.assert_not_called()
+
+    @patch("chatbot.tools.generate_image", return_value=([], [], .2))
+    @patch("chatbot.planner.choose", return_value=("generate_image", {"models": ["CNADE"]}))
+    def test_online_experiment_uses_provider_choice(self, choose, generate):
+        self.ask("Generate 2 COVID images with the best model", provider="Gemini", session={})
+        generate.assert_called_once_with("CNADE", "COVID", 2, 42, {})
 
     def test_metric_direction(self):
         for prompt, model in [("Highest FID", "FVSBN"), ("Lowest FID", "ACGAN"),
@@ -74,11 +106,11 @@ class AssistantTests(unittest.TestCase):
     @patch.dict("os.environ", {"OPENAI_API_KEY": "mock"})
     @patch("chatbot.planner.urlopen")
     def test_online_router_and_fallback(self, request):
-        function = dict(name="get_model_metrics", arguments=json.dumps(dict(models=["BiGAN"])))
-        payload = dict(choices=[dict(message=dict(tool_calls=[dict(function=function)]))])
+        payload = dict(choices=[dict(message=dict(content="BiGAN scored 180.181168 on FID."))])
         request.return_value = io.BytesIO(json.dumps(payload).encode())
         result = self.ask("Show me that score", online=True, session=SimpleNamespace())
-        self.assertEqual(result["table"].Model.tolist(), ["BiGAN"])
+        self.assertEqual(result["models"], ["BiGAN"])
+        self.assertEqual(result["mode"], "OpenAI")
         request.side_effect = TimeoutError()
         self.assertIn("fallback", self.ask("Compare CVAE and CNADE", online=True)["mode"])
 
@@ -91,14 +123,14 @@ class AssistantTests(unittest.TestCase):
     @patch.dict("os.environ", {"GEMINI_API_KEY": "mock-key", "GEMINI_MODEL": "test-flash"})
     @patch("chatbot.planner.urlopen")
     def test_gemini_router(self, request):
-        call = {"name": "get_model_metrics", "args": {"models": ["CVAE"]}}
-        parts = [{"text": "Planning"}, {"functionCall": call}]
+        parts = [{"thought": True, "text": "hidden"}, {"text": "CVAE scored 250.991730 on FID."}]
         reply = {"candidates": [{"content": {"parts": parts}}]}
         request.return_value = io.BytesIO(json.dumps(reply).encode())
         history = [{"role": "assistant", "content": "CVAE", "pictures": [object()]}]
         result = self.ask("Show me its scores", history, provider="Gemini")
-        self.assertEqual(result["mode"], "Gemini tool selection")
-        self.assertEqual(result["table"].Model.tolist(), ["CVAE"])
+        self.assertEqual(result["mode"], "Gemini")
+        self.assertEqual(result["content"], parts[1]["text"])
+        self.assertEqual(result["models"], ["CVAE"])
         sent = request.call_args.args[0]
         self.assertTrue(sent.full_url.endswith("/test-flash:generateContent"))
         self.assertEqual(sent.get_header("X-goog-api-key"), "mock-key")

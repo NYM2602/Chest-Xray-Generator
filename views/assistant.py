@@ -22,7 +22,7 @@ def show():
             st.warning(f"{key_name} is missing. Using Offline until you set the key and restart Streamlit.")
             provider = "Offline"
         else:
-            st.caption(f"{planner.model_id(provider)} · {provider} may receive your question, six recent text messages and settings. Images and weights stay local. API charges may apply. Keep personal data out of chat.")
+            st.caption(f"{planner.model_id(provider)} · {provider} may receive your question, six recent text messages, settings, project descriptions and recorded scores. Images and weights stay local. API charges may apply. Keep personal data out of chat.")
     with st.expander("Experiment defaults", expanded=not s.conversation):
         a, b, c = st.columns(3)
         model = a.selectbox("Default model", list(FILES), index=list(FILES).index(latest[0]), key="chat_model")

@@ -20,6 +20,20 @@ def get_model_metrics(names):
     return df.loc[names or list(MODELS), list(METRICS)].reset_index()
 
 
+def project_facts():
+    """Unranked records for online chat, independent of the user's question."""
+    return {
+        "dataset": "COVID-19 Radiography Database, 21,165 grayscale images at 64x64",
+        "classes": CLASSES,
+        "models": MODELS,
+        "xai": METHODS,
+        "metric_definitions": METRICS,
+        "evaluation": {"Diffusion": "202 Normal images from its training pool",
+                       "other models": "808 class-balanced images"},
+        "scores": get_model_metrics([]).to_dict("records"),
+    }
+
+
 def compare_models(names):
     return "\n\n".join(f"**{n}** — {MODELS[n]}" for n in names)
 

@@ -1,4 +1,4 @@
-"""Project assistant with deterministic answers and optional LLM function selection."""
+"""Project assistant with online answers and a rule-based offline fallback."""
 import re
 from . import planner, tools
 from .tools import MODELS, CLASSES, METRICS, NOTE
@@ -67,47 +67,61 @@ def respond(message, history, context=None):
         return answer("I can explain model behavior and synthetic images. I cannot diagnose a person or interpret a clinical scan.")
     if not text or len(text) > 1000:
         return answer(HELP)
-    direction = ranking_direction(text)
-    if ("fid" in text and "kid" in text and not mentions(text)) or (
-            re.search(r"^(what (is|does)|define|explain|how is)\b", text) and not mentions(text)
-            and not direction and not re.search(r"score|model|\b(its|their|this|that)\b", text)):
-        defs = [f"**{k}** — {v}" for k, v in METRICS.items() if k.split()[0].lower() in text]
-        if defs:
-            return answer("\n\n".join(defs))
-    if "how" in text and "generate" in text:
-        return answer("Open Generate, choose a model and class, set the seed and image count, then click Generate images. Or ask me to generate images here.")
-    if "dataset" in text or "what classes" in text:
-        return answer("The COVID-19 Radiography Database contains 21,165 images. The project uses 64 × 64 grayscale images in four classes: COVID, Lung Opacity, Normal and Viral Pneumonia.")
-    if "list" in text and "model" in text:
-        return answer(tools.compare_models(list(MODELS)))
-    if "xai" in text and not mentions(text) and re.search(r"how many|list|methods|what is xai", text):
-        return answer("Five method families explain model behavior. cGAN and ACGAN use latent interpolation. BiGAN uses reconstruction error. CVAE and Diffusion use different occlusion targets. FVSBN uses pixel dependencies and CNADE uses integrated gradients.")
-
     previous = next((item["models"] for item in reversed(history) if item.get("models")), [])
     if not previous:
         previous = next((mentions(i["content"]) for i in reversed(history) if mentions(i["content"])), [])
     focus = previous[:1] or ([ctx["model"]] if ctx.get("model") in MODELS else [])
     action, args = local_plan(text)
-    local_action = action
+    online_action = False
     provider = ctx.get("provider", "OpenAI" if ctx.get("online") else "Offline")
-    # A previous winner or a planner guess must not narrow an explicit ranking.
-    if direction and action in ("recommend_model", "generate_image"):
+    if provider in planner.DEFAULTS:
+        selection = {"model": ctx.get("model"), "label": ctx.get("label"), "seed": ctx.get("seed")}
+        session = ctx.get("session")
+        if hasattr(session, "batch"):
+            selection["latest_batch"] = list(session.batch[0][:4])
+        try:
+            chosen, params = planner.choose(message, history, tools.project_facts(), selection, provider)
+            if chosen == "answer":
+                body = params["content"]
+                result.update(mode=provider, models=mentions(body), tools=["project_facts"])
+                return answer(body)
+            if chosen != action or chosen not in ("generate_image", "run_xai"):
+                raise ValueError("No explicit request to run this operation")
+            if chosen == "generate_image" and ranking_direction(text) and not params.get("models"):
+                raise ValueError("Missing model for experiment")
+            if len(args["models"]) == 1 and params.get("models") and params["models"] != args["models"]:
+                raise ValueError("Model differs from request")
+            args = {**args, **params}
+            online_action = True
+            result.update(mode=provider, tools=["project_facts"])
+        except Exception:
+            result["mode"] = f"Local fallback · {provider} unavailable or invalid response"
+
+    direction = ranking_direction(text)
+    if not online_action:
+        if ("fid" in text and "kid" in text and not mentions(text)) or (
+                re.search(r"^(what (is|does)|define|explain|how is)\b", text) and not mentions(text)
+                and not direction and not re.search(r"score|model|\b(its|their|this|that)\b", text)):
+            defs = [f"**{k}** — {v}" for k, v in METRICS.items() if k.split()[0].lower() in text]
+            if defs:
+                return answer("\n\n".join(defs))
+        if "how" in text and "generate" in text:
+            return answer("Open Generate, choose a model and class, set the seed and image count, then click Generate images. Or ask me to generate images here.")
+        if "dataset" in text or "what classes" in text:
+            return answer("The COVID-19 Radiography Database contains 21,165 images. The project uses 64 × 64 grayscale images in four classes: COVID, Lung Opacity, Normal and Viral Pneumonia.")
+        if "list" in text and "model" in text:
+            return answer(tools.compare_models(list(MODELS)))
+        if "xai" in text and not mentions(text) and re.search(r"how many|list|methods|what is xai", text):
+            return answer("Five method families explain model behavior. cGAN and ACGAN use latent interpolation. BiGAN uses reconstruction error. CVAE and Diffusion use different occlusion targets. FVSBN uses pixel dependencies and CNADE uses integrated gradients.")
+
+    # A previous winner must not narrow an explicit ranking.
+    if not online_action and direction and action in ("recommend_model", "generate_image"):
         if not args["metric"] and re.match(r"^(and|what about|how about|the |worst|best|highest|lowest)", text):
             last = next((i for i in reversed(history) if i.get("role") == "assistant"), {})
             if last.get("ranking_metric"):
                 args["metric"] = last["ranking_metric"]
                 args["models"] = args["models"] or last["candidates"]
-    elif provider in planner.DEFAULTS:
-        selection = {"model": focus, "label": ctx.get("label"), "seed": ctx.get("seed")}
-        try:
-            action, args = planner.choose(message, history, list(MODELS), CLASSES, list(METRICS), selection, provider)
-            if action in ("generate_image", "run_xai") and action != local_action:
-                raise ValueError("No explicit request to run this operation")
-            result["mode"] = f"{provider} tool selection"
-        except Exception:
-            action, args = local_plan(text)
-            result["mode"] = f"Local fallback · {provider} tool selection unavailable"
-    names = mentions(text) or args.get("models", [])
+    names = args.get("models", [])
     if action == "compare_models" and len(names) < 2:
         names = list(dict.fromkeys(names + previous))
         if len(names) < 2:
@@ -144,7 +158,7 @@ def respond(message, history, context=None):
         return answer(body)
 
     reason = ""
-    rank = action == "recommend_model" or (action == "generate_image" and
+    rank = action == "recommend_model" or (not online_action and action == "generate_image" and
            (not names and (args.get("metric") or not focus) or direction or "recommend" in text))
     if rank:
         result["tools"].extend(["get_model_metrics", "recommend_model"])

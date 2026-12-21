@@ -43,7 +43,7 @@ Try these messages in order.
 4. **Run XAI on sample 2** uses the second image from that batch. CVAE shows its reconstruction and occlusion map. cGAN and ACGAN always create a fresh interpolation instead.
 5. **What is its FID?** looks up the model from the previous answer.
 
-The default recommendation criterion is lowest FID. Ask for highest diversity or lowest KID mean to change the criterion. The assistant ranks the six conditional models together. Diffusion's Normal-only evaluation used a different reference set with training overlap, so the assistant displays its scores separately from rankings. The CSV contains recorded results and does not evaluate new weights.
+In Offline mode, the default recommendation criterion is lowest FID. Ask for highest diversity or lowest KID mean to change the criterion. The six conditional models share an evaluation set. Diffusion's Normal-only evaluation used a different reference set with training overlap. The CSV contains recorded results and does not evaluate new weights.
 
 The assistant and Generate share the latest batch in this session. Use Explainability for image uploads, other target pixels or diffusion timesteps. Clear chat removes the conversation, while the latest batch remains available. Keep patient data out of chat.
 
@@ -70,7 +70,7 @@ Choose the provider under **Assistant → Assistant mode**. Existing shell varia
 
 #### Choose an assistant mode
 
-Open **Assistant → Assistant mode**. **Offline** is the default and needs no key. **Gemini** and **OpenAI** can select tools using natural language. The same local code validates requests, reads scores from the CSV, runs the models and builds replies. Install the current requirements before starting the app.
+Open **Assistant → Assistant mode**. **Offline** is the default and needs no key. **Gemini** and **OpenAI** receive the seven models’ recorded scores, evaluation details, metric definitions and model descriptions. They interpret your question and write their own answers. For example, asking which model performed best without specifying a metric leaves the choice of metric to the provider. The app validates requests for generation and XAI and runs those experiments locally. Install the current requirements before starting the app.
 
 After installing the dependencies in [Run with Python 3.12](#run-with-python-312), stop any running server with Ctrl+C. Run your preferred block from the project folder in PowerShell. Select that provider in the app after it starts.
 
@@ -109,7 +109,7 @@ export OPENAI_API_KEY OPENAI_MODEL=gpt-4.1-mini
 .venv/bin/python -m streamlit run app.py
 ```
 
-**Privacy and fallback.** API calls may incur charges. Keep keys out of Git. The selected provider can receive your question, up to six recent text messages, selection settings and tool definitions. This can include text from a previous mode. Clear chat before switching if you want to exclude that history. Images, weights and CSV files stay local. Some common questions are answered locally in every mode. If a key is missing or a call fails, the app shows a notice and uses local rules. It never automatically switches to another paid provider.
+**Privacy and fallback.** API calls may incur charges. Keep keys out of Git. The selected provider can receive your question, up to six recent text messages, selection settings, project facts including all recorded scores, and tool definitions. This can include text from a previous mode. Clear chat before switching if you want to exclude that history. Images and weights stay local. If a key is missing or a call fails, the app shows a notice and uses local rules. It never automatically switches to another paid provider.
 
 Run the assistant tests from the project root in the project environment with `python -m unittest discover -s tests -p test_assistant.py`. The tests simulate API responses and do not require a paid account.
 
