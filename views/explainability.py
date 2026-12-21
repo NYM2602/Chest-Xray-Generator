@@ -6,14 +6,14 @@ from utils.preprocessing import preprocess
 from utils.visualization import controls, gallery, gray, overlay, METHODS
 
 GUIDE = {
-    "cGAN": "Follow the transition between two noise vectors with a fixed class. The percentage shows progress toward the second vector.",
-    "BiGAN": "Orange marks larger absolute differences between the input and its reconstruction.",
-    "CVAE": "Orange marks patches where masking changes the encoder distribution most, measured by KL divergence.",
-    "FVSBN": "The green ring marks the target. Red raises the logit for a white pixel and blue lowers it. Contributions multiply each earlier pixel by its weight.",
-    "CNADE": "The green ring marks the target. Red supports the observed binary pixel and blue opposes it, relative to an all-zero prefix.",
-    "Diffusion": "Orange marks patches where masking the noisy input changes predicted noise most at the selected timestep."
+    "cGAN": "We keep the class fixed and blend two random noise vectors. The eight images show how the generator changes from the first vector (0%) to the second (100%).",
+    "ACGAN": "We keep the class fixed and move between two noise vectors. Look for features that stay consistent across the eight images. The percentages show the blend, not classifier confidence.",
+    "BiGAN": "The encoder compresses the image and the generator rebuilds it. Orange highlights pixels where the reconstruction differs most from the input.",
+    "CVAE": "We hide one patch at a time and measure how much the encoder’s latent distribution changes using KL divergence. Orange marks the most influential patches.",
+    "FVSBN": "The model predicts the green-ringed pixel from earlier pixels in reading order. Weights show potential influence. Contributions show what each binary pixel adds. Red favors white and blue favors black.",
+    "CNADE": "Integrated gradients measures how earlier pixels affect the probability of the observed target value as the input changes from black to the binary image. The green ring marks the target. Red supports its value and blue opposes it.",
+    "Diffusion": "We add noise at the selected timestep, then hide one patch at a time. Orange highlights where hiding a patch changes the model’s noise prediction most."
 }
-GUIDE["ACGAN"] = GUIDE["cGAN"]
 
 
 def explain(name, model, x, label, seed, target, step):
@@ -49,17 +49,40 @@ def show():
     st.write(GUIDE[name])
     s = st.session_state
     x, target, step = None, 0, 0
-    if name not in ("cGAN", "ACGAN"):
-        upload = st.file_uploader("De-identified image · PNG or JPEG", type=["png", "jpg", "jpeg"])
-        if upload:
-            x = preprocess(upload)
+    if name in ("cGAN", "ACGAN"):
+        st.caption("This method generates its own images from the class and seed. No input image is needed.")
+    else:
+        st.subheader("Input image")
+        st.caption("Use a de-identified chest X-ray. The app converts uploads to 64 × 64 grayscale and cannot verify what the image shows.")
+        upload = st.file_uploader("Upload a chest X-ray (PNG or JPEG)", type=["png", "jpg", "jpeg"])
+        if upload is not None:
+            try:
+                x = preprocess(upload)
+            except (OSError, ValueError) as exc:
+                st.error(f"Could not open image. {exc}")
+                return
+            caption = upload.name
+            st.caption("This upload overrides the generated batch. Remove it to use a generated sample.")
+            if name != "Diffusion":
+                st.caption("Choose the class that matches the image. The app does not predict the class.")
         elif "batch" in s:
-            (source, source_label, *_), batch, _ = s.batch
-            st.caption(f"Using the first generated {source} image · {CLASSES[source_label]}. Upload a file to replace it.")
-            x = batch[0]
+            (source, source_label, _, source_seed, _), batch, _ = s.batch
+            source_class = CLASSES[source_label].replace("_", " ")
+            st.write(f"Latest batch from Generate · {source} · {source_class} · Seed {source_seed}")
+            sample = st.selectbox("Generated image", range(1, len(batch)+1), format_func=lambda i: f"Sample {i}", key=f"sample_{source}_{source_label}_{source_seed}_{len(batch)}")
+            x = batch[sample-1]
+            caption = f"{source} · Sample {sample} of {len(batch)}"
+            if name != "Diffusion" and source_label != label:
+                st.warning(f"The sample was generated for {source_class}. Select that class above unless you intend to test a different condition.")
+            if name == "Diffusion" and CLASSES[source_label] != "Normal":
+                st.warning("Diffusion was trained only on Normal images. This sample is outside that training subset.")
         else:
-            st.caption("You can also generate an image first and use it here.")
+            st.info("Upload an image here or create a batch on Generate in this session.")
             ready = False
+        if x is not None:
+            st.image(gray(x).resize((192, 192)), caption=f"Input for {name} · {caption}", width=192)
+        if name in ("FVSBN", "CNADE"):
+            st.caption("This model converts the grayscale input to black and white before attribution.")
     if name in ("FVSBN", "CNADE"):
         a, b = st.columns(2)
         target = a.slider("Target row", 0, 63, 32)*64 + b.slider("Target column", 0, 63, 32)
