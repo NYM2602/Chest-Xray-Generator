@@ -1,0 +1,13 @@
+.block-container{max-width:1180px;padding-top:3.1rem;padding-bottom:3rem}
+h1,h2,h3{letter-spacing:-.035em}
+[data-testid="stSidebar"]{background:#eaf1f2}
+[data-testid="stSidebar"] [data-testid="stRadio"] label{padding:.38rem 0}
+[data-testid="stVerticalBlockBorderWrapper"]{background:white;border-radius:16px}
+.brand{font-weight:750;font-size:1.38rem;letter-spacing:-.055em;margin-bottom:1rem}
+.brand span{color:#08796f}
+.eyebrow{color:#08796f;letter-spacing:.13em;font-size:.73rem;font-weight:700}
+.hero{background:#102f3b;color:white;padding:2.2rem;border-radius:18px;margin-bottom:.65rem}
+.hero h1{color:white;line-height:1.1;font-size:clamp(2rem,4vw,3.2rem);max-width:750px}
+.hero p{color:#cce0e6;max-width:630px;font-size:1.04rem}
+.hero .eyebrow{color:#80dfc8}
+[data-testid="stImage"] img{border-radius:8px}

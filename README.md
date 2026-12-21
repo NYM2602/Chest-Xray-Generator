@@ -1,2 +1,71 @@
 # Chest-Xray-Generator
 A Streamlit-based application for generating synthetic chest X-ray images using seven generative models (cGAN, ACGAN, BiGAN, CVAE, FVSBN, CNADE, and Diffusion), featuring explainable AI (XAI), interactive visualization, and comparative performance evaluation.
+
+## X-ray Studio
+
+A local Streamlit interface for the AI442 chest X-ray project. It runs independently of Colab and the training dataset. All outputs are experimental. Do not use them for diagnosis or upload identifiable medical images.
+
+## Start on Windows
+
+Unzip the folder, open a terminal in the folder containing app.py and run these commands with Python 3.11 or 3.12.
+
+```powershell
+py -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+On macOS or Linux use the following commands.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+```
+
+The overview and recorded results work immediately. For live inference, put at least one trained file in weights/ and refresh the app. Checkpoint files are not bundled. Use the same Python environment for Streamlit and PyTorch. CUDA is selected automatically if available. For NVIDIA support install a compatible PyTorch build from https://pytorch.org/get-started/locally/ inside that environment. Start with one image on a 4 GB GPU. The cache retains one model per browser session. Close extra tabs if memory is limited.
+
+## Your files
+
+| Model | Recognized files, in order of preference | Used for explanation |
+| --- | --- | --- |
+| cGAN | cgan.pth | Generator interpolation |
+| ACGAN | acgan.pth | Generator interpolation |
+| BiGAN | bigan.pth, bigan_covid_model.pth, bigan_covid_model.pkl | Encoder and generator reconstruction error |
+| CVAE | cvae.pth, best_cvae.pth | Encoder KL sensitivity and mean reconstruction |
+| FVSBN | fvsbn.pth, best_fvsbn.pth | Direct pixel weights and contributions |
+| CNADE | cnade.pth, nade_model.pth, nade_model.pkl | Integrated gradients for one observed pixel |
+| Diffusion | diffusion.pth, diffusion_model.pth, diffusion_model.pkl | Change in predicted noise after occlusion |
+
+The loader also checks lowercase model names ending in _checkpoint.pth or .pkl. Keep only one active file per model. The sidebar shows the selected filename. Rerun generation after replacing files. Save PyTorch files using torch.save, and plain Pickle files using pickle.dump. Changing the extension alone does not convert them.
+
+PyTorch files load with weights_only=True. Supported payloads include raw state dictionaries and dictionaries containing generator_state_dict, model_state_dict, model_state, state_dict or model. BiGAN uses encoder_state_dict for reconstruction. Discriminator and optimizer weights are unnecessary for these inference tasks. The three notebook Pickle layouts are supported. Only enable the sidebar Pickle option for trusted files. Plain pickle deserialization can execute arbitrary code. Keep this app local and do not accept checkpoint uploads from strangers.
+
+Defaults match the Phase 2 notebook. Grayscale 64 × 64, class order COVID, Lung_Opacity, Normal, Viral Pneumonia. Latent dimension 100, CNADE hidden dimension 128, FVSBN threshold 0.5. Diffusion uses the Normal subset, a 64-base-channel unconditional U-Net, a linear beta schedule from 0.0001 to 0.02, and 1,000 steps. The loader reads available configuration fields. If you changed your training architecture, update the corresponding module before using the weights.
+
+## Quick demonstration
+
+1. Open Overview to see previously generated grids and model descriptions.
+2. Choose Generate, select an available model, then save individual PNGs or a ZIP. The exported samples keep the original 64 × 64 resolution.
+3. In Explainability use a generated sample or a de-identified PNG/JPEG. For conditional models match the class to the image. The GAN interpolation views generate their own endpoints. Pixel models use row-major ordering. The map only includes pixels before the target.
+4. Open Compare to explore recorded scores. Add two or more models to compare fresh images with the same seed and view single-sample times. Different architectures use randomness differently. Diffusion can take much longer than GANs.
+
+The three archived grids and data/metrics.csv come from the earlier completed team notebook. They do not update when you change weights. Add comparable results to the blank rows only after evaluation under a common protocol. Phase 2 BiGAN uses a different feature extraction pipeline. Binary outputs and the Normal-only diffusion training subset further limit direct comparisons.
+
+## Check the actual files
+
+From the project directory run the following with your environment's Python. On Windows replace python with .venv\Scripts\python.exe if the environment is inactive.
+
+```bash
+python tests/test_models.py
+```
+
+For trusted Pickle files add --trust-pickle. For the entire diffusion schedule add --full. The default two-step diffusion check tests code compatibility only. The script runs on CPU, checks strict parameter loading and finite weights, generates one image and runs the explanation. Missing files are reported separately and give a nonzero exit status. A pass does not measure training quality.
+
+## Code map
+
+- app.py handles sidebar navigation and device selection. views/ contains the four screens.
+- architectures/ contains the model classes from the Phase 2 notebook. generation/ contains inference routines. The GAN models share a sampler.
+- xai/ contains the explanation algorithms. ACGAN shares cGAN's interpolation routine.
+- utils/ holds checkpoint loading, preprocessing and display helpers. assets/ contains the stylesheet and archived figures. .streamlit/config.toml controls the theme.

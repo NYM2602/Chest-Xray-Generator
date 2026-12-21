@@ -1,0 +1,6 @@
+streamlit>=1.54,<2
+torch>=2.6,<3
+numpy>=1.26,<3
+pandas>=2.2,<3
+Pillow>=10.4
+altair>=5,<7
