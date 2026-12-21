@@ -38,7 +38,7 @@ def local_plan(text):
     metric = next((v for k, v in [("divers", "Diversity"), ("kid std", "KID Std"),
                                   ("kid", "KID Mean"), ("fid", "FID")] if k in text), None)
     args = {"models": names, "label": label, "metric": metric}
-    if re.search(r"\b(run|apply|show|compute|visualize)\b.*\b(xai|explanation|heatmap|interpolation|attribution)\b|explain (this|the|sample|image)", text):
+    if re.search(r"\brun_xai\b|\b(run|apply|show|compute|visualize|perform|do)\b.*\b(xai|explanation|heatmap|interpolation|attribution)\b|explain (this|the|sample|image)", text):
         return "run_xai", args
     if re.search(r"\b(generate|create|make|produce|draw|sample)\b", text) and not re.search(r"^(why|how|what|which|can i|does)\b", text):
         return "generate_image", args
@@ -78,7 +78,8 @@ def respond(message, history, context=None):
         selection = {"model": ctx.get("model"), "label": ctx.get("label"), "seed": ctx.get("seed")}
         session = ctx.get("session")
         if hasattr(session, "batch"):
-            selection["latest_batch"] = list(session.batch[0][:4])
+            source, index, size, batch_seed, _ = session.batch[0]
+            selection["latest_batch"] = dict(model=source, label=CLASSES[index], count=size, seed=batch_seed)
         try:
             chosen, params = planner.choose(message, history, tools.project_facts(), selection, provider)
             if chosen == "answer":
@@ -86,16 +87,21 @@ def respond(message, history, context=None):
                 result.update(mode=provider, models=mentions(body), tools=["project_facts"])
                 return answer(body)
             if chosen != action or chosen not in ("generate_image", "run_xai"):
-                raise ValueError("No explicit request to run this operation")
+                raise planner.ToolError("Tool call did not match the requested operation")
             if chosen == "generate_image" and ranking_direction(text) and not params.get("models"):
-                raise ValueError("Missing model for experiment")
+                raise planner.ToolError("Missing model for experiment")
             if len(args["models"]) == 1 and params.get("models") and params["models"] != args["models"]:
-                raise ValueError("Model differs from request")
+                raise planner.ToolError("Model differs from request")
+            if chosen == "run_xai" and "latest_batch" in selection:
+                # A sample reference refers to the batch, even when sidebar defaults differ.
+                if not args["models"] and not re.search(r"interpolation|integrated gradients|occlusion|reconstruction", text):
+                    params["models"] = [source]
+                params["label"] = args["label"] or CLASSES[index]
             args = {**args, **params}
             online_action = True
             result.update(mode=provider, tools=["project_facts"])
-        except Exception:
-            result["mode"] = f"Local fallback · {provider} unavailable or invalid response"
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+            result["mode"] = f"Local fallback · {provider} · {planner.failure_reason(exc)}"
 
     direction = ranking_direction(text)
     if not online_action:
@@ -191,14 +197,17 @@ def respond(message, history, context=None):
         body = f"{reason}\n\nGenerated {count} synthetic image(s) with **{name}** · {label} · Seed {seed} · {elapsed:.3f} s."
     elif action == "run_xai":
         result["tools"].append(action)
-        sample = number(r"(?:image|sample)\s*#?(\d{1,5})", text, 1)
+        sample = number(r"(?:image|sample)\s*#?(\d{1,5})", text, args.get("sample", 1))
         if "batch" in session:
             source, index, _, batch_seed, _ = session.batch[0]
             if not args.get("label"):
                 label = CLASSES[index]
             if name == source and "seed" not in text:
                 seed = batch_seed
-        pictures, captions, detail = tools.run_xai(name, label, seed, session, sample)
+        try:
+            pictures, captions, detail = tools.run_xai(name, label, seed, session, sample)
+        except (FileNotFoundError, ValueError) as exc:
+            return answer(str(exc))
         body = detail + "\n\n" + tools.explain_model(name)
     else:
         return answer(HELP)

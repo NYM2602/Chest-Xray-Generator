@@ -2,6 +2,7 @@
 import io
 import json
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 from types import SimpleNamespace
 
@@ -85,6 +86,35 @@ class AssistantTests(unittest.TestCase):
         history = [dict(role="assistant", **self.ask("Explain CVAE"))]
         self.assertEqual(self.ask("What is its FID?", history)["table"].Model.tolist(), ["CVAE"])
         self.assertIn("104.888", get_response("ACGAN scores", []))
+
+    @patch.dict("os.environ", {"OPENAI_API_KEY": "mock"})
+    @patch("chatbot.planner.post")
+    @patch("chatbot.tools.run_xai", return_value=([], [], "Sample 2"))
+    def test_openai_xai_uses_batch_and_sample(self, run, post):
+        class Session(dict):
+            batch = (("CVAE", 0, 2, 17, "cpu"), [], 0.1)
+
+        session = Session(batch=Session.batch)
+        args = dict(models=["ACGAN"], label="Normal", sample=2)
+        function = dict(name="run_xai", arguments=json.dumps(args))
+        post.return_value = dict(choices=[dict(message=dict(tool_calls=[dict(function=function)]))])
+        reply = self.ask("Run XAI on the second image", provider="OpenAI", session=session,
+                         model="ACGAN", label="Normal")
+        self.assertEqual(reply["mode"], "OpenAI")
+        run.assert_called_once_with("CVAE", "COVID", 17, session, 2)
+        schemas = {t["function"]["name"]: t["function"]["parameters"]["properties"]
+                   for t in post.call_args.args[1]["tools"]}
+        self.assertIn("sample", schemas["run_xai"])
+        self.assertNotIn("count", schemas["run_xai"])
+        self.assertNotIn("sample", schemas["generate_image"])
+
+    @patch("chatbot.planner.choose")
+    def test_xai_fallback_preserves_safe_error(self, choose):
+        choose.side_effect = HTTPError("private-url", 429, "secret", {}, None)
+        reply = self.ask("Run XAI with CVAE", provider="OpenAI", session={})
+        self.assertIn("HTTP 429", reply["mode"])
+        self.assertNotIn("secret", str(reply))
+        self.assertIn("Generate a batch first", reply["content"])
 
     def test_methods(self):
         for name in tools.MODELS:

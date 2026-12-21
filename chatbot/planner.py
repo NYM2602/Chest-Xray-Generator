@@ -1,6 +1,7 @@
 """Online answers from project data, with optional local experiments."""
 import json
 import os
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from .prompts import SYSTEM
@@ -11,9 +12,34 @@ ACTIONS = {
 }
 
 
+class ToolError(ValueError):
+    """Only fixed, user-safe descriptions belong here."""
+
+
+def failure_reason(error):
+    if isinstance(error, HTTPError):
+        hint = {400: "request rejected", 401: "check API key", 403: "access denied",
+                404: "check model ID", 429: "rate or quota limit"}.get(error.code, "API request failed")
+        return f"HTTP {error.code} · {hint}"
+    if isinstance(error, TimeoutError):
+        return "request timed out"
+    if isinstance(error, URLError):
+        return "connection failed"
+    if isinstance(error, ToolError):
+        return str(error)
+    if isinstance(error, json.JSONDecodeError):
+        return "invalid JSON response or tool arguments"
+    return "unexpected response format"
+
+
+def parameters(action, props):
+    field = "sample" if action == "run_xai" else "count"
+    return {"type": "object", "properties": {k: props[k] for k in ("models", "label", "seed", field)}}
+
+
 def text_reply(content):
     if not isinstance(content, str) or not content.strip():
-        raise ValueError("No answer returned")
+        raise ToolError("No answer returned")
     return "answer", {"content": content.strip()}
 
 
@@ -33,8 +59,7 @@ def post(url, payload, headers):
 def gemini_call(messages, props):
     model = quote(model_id("Gemini").removeprefix("models/"), safe="")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    schema = {"type": "object", "properties": props}
-    declarations = [{"name": name, "description": desc, "parameters": schema}
+    declarations = [{"name": name, "description": desc, "parameters": parameters(name, props)}
                     for name, desc in ACTIONS.items()]
     turns = [{"role": "model" if m["role"] == "assistant" else "user",
               "parts": [{"text": m["content"]}]} for m in messages[1:]]
@@ -54,8 +79,8 @@ def gemini_call(messages, props):
 
 
 def openai_call(messages, props):
-    schema = {"type": "object", "properties": props, "additionalProperties": False}
-    tools = [{"type": "function", "function": {"name": k, "description": v, "parameters": schema}}
+    tools = [{"type": "function", "function": {"name": k, "description": v,
+             "parameters": {**parameters(k, props), "additionalProperties": False}}}
              for k, v in ACTIONS.items()]
     payload = {"model": model_id("OpenAI"), "messages": messages, "tools": tools,
                "tool_choice": "auto", "parallel_tool_calls": False, "store": False}
@@ -76,7 +101,8 @@ def choose(message, history, facts, context, provider="OpenAI"):
         "models": {"type": "array", "items": {"type": "string", "enum": models}},
         "label": {"type": "string", "enum": classes},
         "seed": {"type": "integer"},
-        "count": {"type": "integer"}
+        "count": {"type": "integer"},
+        "sample": {"type": "integer", "description": "1-based image number in the latest batch, default 1."}
     }
     messages = [{"role": "system", "content": SYSTEM + "\n" + json.dumps({"project": facts, "selection": context})}]
     for item in history[-6:]:
@@ -87,14 +113,16 @@ def choose(message, history, facts, context, provider="OpenAI"):
     action, args = router(messages, props)
     if action == "answer":
         return action, args
-    if action not in ACTIONS or not isinstance(args, dict) or not set(args) <= props.keys():
-        raise ValueError("Unsupported tool request")
+    if action not in ACTIONS or not isinstance(args, dict) or not set(args) <= parameters(action, props)["properties"].keys():
+        raise ToolError("Unsupported tool request")
+    if "sample" in args and (type(args["sample"]) is not int or args["sample"] < 1):
+        raise ToolError("Invalid XAI sample number")
     names = args.get("models", [])
     if not isinstance(names, list) or len(names) > 1 or any(n not in models for n in names):
-        raise ValueError("Unknown model")
+        raise ToolError("Unknown model")
     if args.get("label") not in classes + [None]:
-        raise ValueError("Invalid class")
+        raise ToolError("Invalid class")
     for key, low, high in [("count", 1, 8), ("seed", 0, 2147483647)]:
         if key in args and (type(args[key]) is not int or not low <= args[key] <= high):
-            raise ValueError("Invalid sampling parameters")
+            raise ToolError("Invalid sampling parameters")
     return action, args
